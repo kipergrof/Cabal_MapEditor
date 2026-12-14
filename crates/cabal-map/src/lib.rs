@@ -5,6 +5,7 @@ pub mod edit;
 pub mod fixes;
 pub mod font;
 pub mod ground;
+pub mod group;
 pub mod mcl;
 pub mod place;
 pub mod new_map;

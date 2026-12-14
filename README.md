@@ -62,7 +62,7 @@ File > New map... makes a flat map (see "New maps"). Open with File > Open, by c
 
 | Tool (hotkey) | Use |
 |---|---|
-| Select (V) | click an entity; drag = move on the ground; R + drag = rotate; Del = delete; Ctrl+D = clone. Gizmo: X/Y/Z arrows (Ctrl = snap 50) and a yaw ring |
+| Select (V) | click an entity; drag = move on the ground; R + drag = rotate; Del = delete; Ctrl+D = clone. Gizmo: X/Y/Z arrows (Ctrl = snap 50) and a yaw ring. Multi-selection: see below |
 | Add entity (A) | pick a model (the map's model table plus `.EBM` files under `Data\Object`), click to place. For browsing by picture use the model browser (below) |
 | Walkable brush (B) | paint/clear attribute bits, round/square brush, rectangle drag |
 | Height brush (H) | raise / lower / flatten / smooth |
@@ -74,6 +74,23 @@ File > New map... makes a flat map (see "New maps"). Open with File > Open, by c
 Ctrl+Z / Ctrl+Y undo/redo (16 steps), Ctrl+O open, Ctrl+S Save As, G grid, F focus selection. 3D cameras: **Free** (right-drag look, WASD/QE, Shift = x4), **Orbit** (right-drag orbit, wheel distance, middle-drag pan), game-camera preset. The 2D map tab and the minimap show the baked colour maps (the layer "Ground textures (2D)" composes the real ground instead) (wheel zoom, right/middle drag pans, Home fits). Right panel: entities, textures, changes (diff and validation), models (load status, failures), AI activity. Bottom: Problems panel (see "Map check").
 
 Korean names need a Windows system CJK font (Malgun Gothic, Gulim, ...); none is bundled.
+
+### Selection, group transform, copy / paste
+
+With the Select tool, **Shift+click** adds an entity, **Ctrl+click** toggles it, and **dragging on empty space** draws a box (3D: screen rectangle, an entity is hit when its projected bounds centre or any corner is inside; 2D: cell rectangle; Shift / Ctrl add / toggle). Hidden layers are never selected. The "Selection tools" block in the left panel has the numeric entry and options.
+
+| Key / control | Action |
+|---|---|
+| Ctrl+A / Esc | select all (visible layers and entity-list filter) / select none |
+| Invert, Same model, Select by name (`tree*`, plain text = part of the path) | left panel and Edit menu |
+| Drag a selected entity, or the gizmo | move the whole group; the gizmo sits at the pivot (centroid or last selected entity); the ring rotates positions and each entity's yaw about the pivot (Ctrl = 15 degree steps); one drag = one undo step |
+| Arrow keys / PageUp, PageDown | nudge by one cell (Ctrl = half cell, Shift = 10 units) / change the height; the 3D arrows follow the camera direction; a burst of key presses is one undo step |
+| Panel: move, rotate, scale, height above ground | numeric group edit about the pivot; "rotate / scale each in place" keeps the positions |
+| End, "Snap to ground" | see below |
+| Ctrl+D / Del | duplicate (one cell to the side, the copies become the selection) / delete the group |
+| Ctrl+C / Ctrl+X / Ctrl+V | copy / cut / paste; the system clipboard holds a small JSON text (`cabal-map-editor/entities`), so it works between maps and editor instances. Paste lands on the pointer's terrain position (else the view centre); "In place" pastes at the copied position. Models missing from the target map are added to its model table once, heights above ground are kept, items outside the map are skipped |
+
+An entity's Y is stored relative to the terrain (the game adds the terrain height under x/z). **Snap to ground** therefore sets: "origin on ground" = relative Y 0; "bounds bottom on ground" = Y such that the lowest corner of the model's rotated, scaled bounds box touches the terrain. "Align to slope" first tilts the model to the terrain normal (its yaw is kept, pitch and roll are replaced). Rotation is about the vertical axis and keeps each entity's pitch and roll; +a then -a restores the group.
 
 ### Water
 
@@ -235,6 +252,8 @@ All tools take an optional `map` (session id from `map_open`, default: the last 
 | `map_add_entity` | Place a model; a model that is not in the table yet gets an entry from its `.EBM` header, stored exactly as given |
 | `map_add_entities` | Place many models in one undo step, all-or-nothing |
 | `map_move_entity`, `map_rotate_entity`, `map_scale_entity`, `map_clone_entity`, `map_delete_entity` | Edit one placed model |
+| `map_transform_entities` | Many models in one undo step: select by `ids` or `rect` / `block` / `name` filters; `scale`, `yaw`, `translate` about `pivot` (default: centroid; `pivot_entity`), `individual`, `snap_ground` (`origin` / `bottom`), `align_slope` |
+| `map_clone_entities`, `map_delete_entities` | Batch duplicate (with `offset`, returns the new ids) / delete, one undo step each |
 | `map_clear` | Empty whole sections: entities, npcs, stepables, warps, mobs, sounds |
 | `map_prune_models` | Drop model table entries nothing uses (references renumbered) |
 | `map_autofill_blocked` | Propose/apply blocked cells from model geometry: `rect`/`block`/`entities`, `band`, `min_cover`, `fill_max`, `mode` add or replace, `dry_run`, `include`, `exclude`, `skip_blend`, `skip_additive`, `skip_alpha_test` (one undo step) |
@@ -248,7 +267,7 @@ All tools take an optional `map` (session id from `map_open`, default: the last 
 | `map_undo`, `map_redo`, `map_diff`, `map_validate` | History, change summary, structural checks |
 | `map_save` | Write a new `.mcl`; with `tmap_base` also the synced server tmap: the blocked bit is synced over the whole 256x256 grid by default, `sync_rect` restricts it to the edited area and keeps the base elsewhere |
 | `map_export_map` | Export to the original editor's `.map` source |
-| `map_focus`, `map_select` | Attached only: move the user's view / selection |
+| `map_focus`, `map_select` | Attached only: move the user's view / get and set the selection (`entities` list, `entity`, `add`, `clear`; returns the selected ids) |
 | `spawns_list` | Server spawn rectangles of the map's world (species level/HP from `Mobs.scp`) plus blocked-cell / outside-map issues; needs `server_data_dir`, world from the map file name or `world` |
 | `spawn_add`, `spawn_update`, `spawn_delete` | Add, change or delete a server spawn (index from `spawns_list`); in memory until `server_save` |
 | `npcs_list`, `npc_move` | Server NPC rows with gate destinations (not the `.mcl` markers of `map_list_npcs`); move one to a cell |

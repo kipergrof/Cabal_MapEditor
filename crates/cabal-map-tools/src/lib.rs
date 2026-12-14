@@ -16,6 +16,7 @@ pub mod autofill_eval;
 mod autofill_tool;
 pub mod export;
 pub mod problems;
+pub mod group_tools;
 pub mod server;
 pub mod modeldb;
 pub mod new_map;
@@ -449,6 +450,7 @@ impl Sessions {
                 let r = sess.ed.paint_image(rect, &raw, a.f("opacity")?.unwrap_or(1.0)).map_err(e2s)?;
                 rep(sess, r)
             }
+            n if group_tools::NAMES.contains(&n) => group_tools::call(sess, n, &a),
             "map_delete_entity" => {
                 let r = sess.ed.delete_entity(a.req_u("id")?).map_err(e2s)?;
                 rep(sess, r)
@@ -959,6 +961,7 @@ pub fn tool_defs(attached: bool) -> Vec<Value> {
     ];
     v.extend(server::tool_defs());
     v.extend(modeldb::tool_defs());
+    v.extend(group_tools::tool_defs());
     if attached {
         for t in v.iter_mut() {
             if t["name"] == "map_view" {
@@ -966,7 +969,7 @@ pub fn tool_defs(attached: bool) -> Vec<Value> {
             }
         }
         v.push(tool("map_focus", "Scroll/zoom the user's editor view to a cell rect, or to an entity (the entity is also selected). Only available while attached to the GUI.", json!({"rect": rect, "entity": id}), &[], true));
-        v.push(tool("map_select", "Select an entity in the user's editor (shows it in the properties panel). Only available while attached to the GUI.", json!({"entity": id}), &["entity"], true));
+        v.push(tool("map_select", "Get or set the selection in the user's editor. 'entities' (array of ids) replaces the selection, 'entity' selects one, 'add' adds ids, 'clear' empties it; with none of these the current selection is only reported. Returns the selected ids. Only available while attached to the GUI.", json!({"entity": id, "entities": {"type": "array", "items": {"type": "integer", "minimum": 0}}, "add": {"type": "array", "items": {"type": "integer", "minimum": 0}}, "clear": {"type": "boolean"}}), &[], true));
     }
     v
 }

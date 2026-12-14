@@ -5,11 +5,13 @@ mod autofill_ui;
 mod brush;
 mod browser;
 mod browser_test;
+mod clipboard;
 mod canvas;
 mod control;
 mod doc;
 mod export;
 mod new_map_ui;
+mod selection;
 mod selftest;
 mod server_ui;
 mod settings_ui;
@@ -17,6 +19,8 @@ mod util;
 mod view3d;
 mod models;
 mod problems;
+mod multisel;
+mod sel_panel;
 mod render3d;
 mod thumbs;
 mod xform;
@@ -149,7 +153,7 @@ fn main() {
     }
     if opts.self_test.is_some() {
         // hard watchdog: a stuck window must not hang the caller
-        let secs = 40 + 45 * (opts.shots.len() as u64 + opts.bench as u64 * 2 + opts.problems_shot as u64 * 2);
+        let secs = 100 + 45 * (opts.shots.len() as u64 + opts.bench as u64 * 2 + opts.problems_shot as u64 * 2);
         std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_secs(secs));
             println!("SELFTEST FAIL timeout ({} s)", secs);

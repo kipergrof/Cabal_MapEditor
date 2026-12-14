@@ -83,6 +83,7 @@ impl App {
             self.on_release(cellf);
         }
         self.draw_overlays(&painter, rect, cellf);
+        self.ms_paint_2d(&painter);
         if self.in_minimap {
             if resp.double_clicked() {
                 if let Some(cf) = cellf {
@@ -223,7 +224,7 @@ impl App {
                 if ft.max[0] < x0 as f32 || ft.min[0] > x1 as f32 || ft.max[1] < z0 as f32 || ft.min[1] > z1 as f32 {
                     continue;
                 }
-                let sel = self.selected == Some(ft.id);
+                let sel = self.is_selected(ft.id);
                 let w = (ft.max[0] - ft.min[0]) * s;
                 let h = (ft.max[1] - ft.min[1]) * s;
                 if w.max(h) < 3.0 && !sel {
@@ -337,16 +338,7 @@ impl App {
         let world = [c[0] * CELL, c[1] * CELL];
         let tool = self.tools.tool;
         match tool {
-            Tool::Select => {
-                self.selected = match self.pick_override.take() {
-                    Some(p) => p,
-                    None => self.hit_entity(c),
-                };
-                if let (Some(id), Some(doc)) = (self.selected, self.doc.as_mut()) {
-                    let start = doc.mcl().entities[id].pos;
-                    self.press = Some(Press::Drag { id, grab: world, start, moved: false, rotating: r_held });
-                }
-            }
+            Tool::Select => self.ms_select_press(c, mods, r_held),
             Tool::Add => {
                 if self.tools.add_model.is_empty() {
                     self.say("pick a model first (left panel)", true);
@@ -407,7 +399,7 @@ impl App {
     }
 
     pub fn on_hold(&mut self, cellf: Option<[f32; 2]>, _mods: egui::Modifiers) {
-        if self.srv_hold(cellf) {
+        if self.srv_hold(cellf) || self.ms_hold(cellf) {
             return;
         }
         let Some(c) = cellf else { return };
@@ -470,7 +462,7 @@ impl App {
     }
 
     pub fn on_release(&mut self, cellf: Option<[f32; 2]>) {
-        if self.srv_release() {
+        if self.srv_release() || self.ms_release(cellf) {
             return;
         }
         let Some(p) = self.press.take() else { return };

@@ -119,6 +119,7 @@ pub struct App {
     pub layers: Layers,
     pub srv: crate::server_ui::ServerUi,
     pub selected: Option<usize>,
+    pub ms: crate::multisel::MultiSel,
     pub hover: Option<(i32, i32, [f32; 2])>,
     pub press: Option<Press>,
     pub recent: Vec<PathBuf>,
@@ -240,6 +241,7 @@ impl App {
             layers: Layers { ground: GroundMode::Textured, colour: true, ground2d: false, shade: false, blocked: true, grid: false, blocks: true, entities: true, npcs: true, warps: true, water: true },
             srv: crate::server_ui::ServerUi::new(o.world),
             selected: None,
+            ms: Default::default(),
             hover: None,
             press: None,
             recent,
@@ -437,37 +439,28 @@ impl App {
     }
 
     pub fn undo(&mut self) {
+        self.ms_close_nudge();
+        let n0 = self.doc.as_ref().map_or(0, |d| d.mcl().entities.len());
         if let Some(d) = self.doc.as_mut() {
             let _ = d.ed_mut().undo();
             d.changed = true;
-            self.selected = None;
         }
+        self.ms_after_history(n0);
     }
     pub fn redo(&mut self) {
+        self.ms_close_nudge();
+        let n0 = self.doc.as_ref().map_or(0, |d| d.mcl().entities.len());
         if let Some(d) = self.doc.as_mut() {
             let _ = d.ed_mut().redo();
             d.changed = true;
-            self.selected = None;
         }
+        self.ms_after_history(n0);
     }
     pub fn delete_selected(&mut self) {
-        if let (Some(d), Some(id)) = (self.doc.as_mut(), self.selected) {
-            let r = d.ed_mut().delete_entity(id);
-            d.changed = true;
-            self.selected = None;
-            if let Err(e) = r {
-                self.say(e.0, true);
-            }
-        }
+        self.ms_delete();
     }
     pub fn clone_selected(&mut self) {
-        if let (Some(d), Some(id)) = (self.doc.as_mut(), self.selected) {
-            match d.ed_mut().clone_entity(id, [100.0, 0.0, 0.0]) {
-                Ok(_) => self.selected = Some(d.mcl().entities.len() - 1),
-                Err(e) => self.msg = (e.0, true),
-            }
-            d.changed = true;
-        }
+        self.ms_duplicate();
     }
 
     /// Centres the 2D view on a cell rect (applied when the canvas rect is known).
@@ -579,14 +572,7 @@ impl App {
                 let _ = reply.send(result_json(r.and_then(text_ok)));
             }
             "map_select" => {
-                let r = (|| -> Result<String, String> {
-                    let id = args.get("entity").and_then(|v| v.as_u64()).ok_or("missing 'entity'")? as usize;
-                    self.entity_focus_rect(id)?;
-                    let doc = self.doc.as_ref().unwrap();
-                    let name = doc.mcl().stuff_name(doc.mcl().entities[id].stuff);
-                    self.selected = Some(id);
-                    Ok(format!("entity {} ({}) selected", id, name))
-                })();
+                let r = self.ms_ai_select(&args);
                 self.log_ai(&tool, &log_args, r.is_ok(), r.as_ref().map(|s| s.as_str()).unwrap_or_else(|e| e.as_str()));
                 let _ = reply.send(result_json(r.and_then(text_ok)));
             }
@@ -608,13 +594,10 @@ impl App {
                 let before = self.doc.as_ref().unwrap().ed().undo_depth();
                 let r = self.doc.as_mut().unwrap().tool(&tool, args);
                 let after = self.doc.as_ref().unwrap().ed().undo_depth();
-                if before != after {
+                // the undo depth stays put once the history is full, so edit tools count too
+                if before != after || cabal_map_tools::is_edit_tool(&tool) {
                     // entity ids shift on delete/undo: drop a selection that may point elsewhere now
-                    if let Some(id) = self.selected {
-                        if id >= self.doc.as_ref().unwrap().mcl().entities.len() || matches!(tool.as_str(), "map_delete_entity" | "map_undo" | "map_redo") {
-                            self.selected = None;
-                        }
-                    }
+                    self.ms_after_tool(&tool);
                 }
                 if tool == "map_save" {
                     if let (Ok(_), Some(o)) = (&r, log_args.get("out_path").and_then(|v| v.as_str())) {
@@ -738,6 +721,7 @@ impl App {
             return;
         }
         use egui::{Key, Modifiers};
+        self.ms_hotkeys(ctx);
         let (undo, redo, dup, save, open, del) = ctx.input_mut(|i| {
             (
                 i.consume_key(Modifiers::COMMAND, Key::Z),
@@ -873,6 +857,7 @@ impl App {
                     ui.close();
                     self.delete_selected();
                 }
+                self.ms_edit_menu(ui);
             });
             ui.menu_button("Tools", |ui| {
                 if ui.add_enabled(self.doc.is_some(), egui::Button::new("Bake shadows...")).on_hover_text("re-light the colour maps after moving objects or editing terrain").clicked() {
@@ -922,6 +907,10 @@ impl App {
             let err = self.msg.1;
             let txt: String = self.msg.0.chars().take(150).collect();
             ui.label(RichText::new(txt).color(if err { Color32::from_rgb(255, 120, 120) } else { ui.visuals().text_color() }));
+            if let Some(t) = self.ms_status() {
+                ui.separator();
+                ui.label(RichText::new(t).strong());
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 self.problems_badge(ui);
                 ui.separator();
@@ -955,6 +944,7 @@ impl App {
         egui::ScrollArea::vertical().show(ui, |ui| {
             ui.heading(self.tools.tool.label());
             self.tool_options(ui);
+            self.ms_panel(ui);
             ui.separator();
             ui.heading("Layers");
             let l = &mut self.layers;
@@ -996,7 +986,7 @@ impl App {
         let st = &mut self.tools;
         match st.tool {
             Tool::Select => {
-                ui.label("Click an entity. Drag = move on the ground, R + drag = rotate, Del = delete, Ctrl+D = clone. Right/middle drag pans, wheel zooms.");
+                ui.label("Click an entity (Shift+click adds, Ctrl+click toggles, drag on empty space = box select). Drag = move on the ground, R + drag = rotate, Del = delete, Ctrl+D = clone, Ctrl+A/C/X/V, arrows = nudge, End = snap to ground. Right/middle drag pans, wheel zooms.");
             }
             Tool::Add => {
                 ui.label("Pick a model, click on the map to place it (y = 0, relative to the ground).");
@@ -1099,6 +1089,9 @@ impl App {
     }
 
     fn properties(&mut self, ui: &mut egui::Ui) {
+        if self.ms.sel.len() > 1 {
+            return;
+        }
         ui.heading("Selected entity");
         let (Some(id), Some(doc)) = (self.selected, self.doc.as_mut()) else {
             ui.label("none");
@@ -1230,13 +1223,19 @@ impl App {
                 let e = &mcl.entities[id];
                 let n = mcl.stuff_name(e.stuff);
                 let short = n.rsplit('\\').next().unwrap_or(&n).to_string();
-                if ui.selectable_label(self.selected == Some(id), format!("#{} {}", id, short)).on_hover_text(&n).clicked() {
+                if ui.selectable_label(self.is_selected(id), format!("#{} {}", id, short)).on_hover_text(&n).clicked() {
                     clicked = Some(id);
                 }
             }
         });
         if let Some(id) = clicked {
-            self.selected = Some(id);
+            let m = ui.input(|i| i.modifiers);
+            if m.shift || m.ctrl {
+                self.ms.sel.apply(crate::selection::SelMode::from_mods(m.shift, m.ctrl), &[id]);
+                self.selected = self.ms.sel.primary();
+            } else {
+                self.selected = Some(id);
+            }
             if let Ok(r) = self.entity_focus_rect(id) {
                 self.focus(r);
             }
@@ -1422,6 +1421,7 @@ impl eframe::App for App {
         }
         self.srv_tick();
         self.set_title(&ctx);
+        self.ms_frame(&ctx);
         self.hotkeys(&ctx);
         egui::Panel::top("menu").show(ui, |ui| {
             self.menu(ui, &ctx);

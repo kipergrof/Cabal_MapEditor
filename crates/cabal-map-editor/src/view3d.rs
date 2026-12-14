@@ -259,10 +259,10 @@ fn box_lines(out: &mut Vec<LineVert>, m: &Mcl, e: &Placed, col: [f32; 4]) {
     }
 }
 
-const AXES: [V3; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+pub(crate) const AXES: [V3; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
 
 /// Parameter along the axis line (origin + u * t) of the point closest to the ray.
-fn axis_param(origin: V3, u: V3, o: V3, d: V3) -> Option<f32> {
+pub(crate) fn axis_param(origin: V3, u: V3, o: V3, d: V3) -> Option<f32> {
     let w0 = sub3(o, origin);
     let (b, dd, e) = (dot(d, u), dot(d, w0), dot(u, w0));
     let den = 1.0 - b * b;
@@ -273,7 +273,7 @@ fn axis_param(origin: V3, u: V3, o: V3, d: V3) -> Option<f32> {
 }
 
 /// Yaw angle (atan2(x, z), the sense of a positive yaw) of the ray's hit on the horizontal plane through `origin`.
-fn ring_angle(origin: V3, o: V3, d: V3) -> Option<f32> {
+pub(crate) fn ring_angle(origin: V3, o: V3, d: V3) -> Option<f32> {
     if d[1].abs() < 1e-4 {
         return None;
     }
@@ -362,7 +362,7 @@ impl App {
         let doc = self.doc.as_ref()?;
         let m = doc.mcl();
         let e = m.entities.get(id)?;
-        let origin = [e.pos[0], e.pos[1] + xform::client_height(m, e.pos[0], e.pos[2]), e.pos[2]];
+        let origin = self.ms_group_origin().unwrap_or([e.pos[0], e.pos[1] + xform::client_height(m, e.pos[0], e.pos[2]), e.pos[2]]);
         let eye = self.cam.eye();
         let dist = ((origin[0] - eye[0]).powi(2) + (origin[1] - eye[1]).powi(2) + (origin[2] - eye[2]).powi(2)).sqrt();
         let len = (dist * 0.16).clamp(120.0, 6000.0);
@@ -453,6 +453,7 @@ impl App {
         let rect = resp.rect;
         self.vp3d = rect;
         let aspect = (rect.width() / rect.height().max(1.0)).max(0.1);
+        self.ms.ptr3d = ui.input(|i| i.pointer.latest_pos());
 
         // ---- camera input
         let (dt, wheel, rdown, shift) = ui.input(|i| (i.stable_dt.min(0.1), i.smooth_scroll_delta.y, i.pointer.secondary_down(), i.modifiers.shift));
@@ -480,12 +481,14 @@ impl App {
                 }
             }
         }
+        // arrow keys nudge the selection when there is one
+        let arrows = !self.ms_arrows_for_selection() as i32 as f32;
         let keys = ui.input(|i| {
             let k = |a: egui::Key| i.key_down(a) as i32 as f32;
             let wasd = rdown;
             (
-                (wasd as i32 as f32) * (k(egui::Key::W) - k(egui::Key::S)) + k(egui::Key::ArrowUp) - k(egui::Key::ArrowDown),
-                (wasd as i32 as f32) * (k(egui::Key::D) - k(egui::Key::A)) + k(egui::Key::ArrowRight) - k(egui::Key::ArrowLeft),
+                (wasd as i32 as f32) * (k(egui::Key::W) - k(egui::Key::S)) + arrows * (k(egui::Key::ArrowUp) - k(egui::Key::ArrowDown)),
+                (wasd as i32 as f32) * (k(egui::Key::D) - k(egui::Key::A)) + arrows * (k(egui::Key::ArrowRight) - k(egui::Key::ArrowLeft)),
                 (wasd as i32 as f32) * (k(egui::Key::E) - k(egui::Key::Q)),
             )
         });
@@ -531,7 +534,12 @@ impl App {
         let primary_pressed = ui.input(|i| i.pointer.primary_pressed());
         if let (Some(g), Some(p), true, true) = (&gizmo, ptr, primary_pressed, resp.hovered()) {
             if let Some(axis) = g.hit(p) {
-                if let (Some((o, d)), Some(doc)) = (ray, &self.doc) {
+                if self.ms.sel.len() > 1 {
+                    if let Some((o, d)) = ray {
+                        self.ms_gizmo_press(axis, g.origin, o, d);
+                        gizmo_taken = true;
+                    }
+                } else if let (Some((o, d)), Some(doc)) = (ray, &self.doc) {
                     let e = &doc.mcl().entities[g.id];
                     let t0 = if axis < 3 { axis_param(g.origin, AXES[axis], o, d).unwrap_or(0.0) } else { ring_angle(g.origin, o, d).unwrap_or(0.0) };
                     self.press = Some(Press::Gizmo { id: g.id, axis, start: e.pos, t0, moved: false });
@@ -585,6 +593,8 @@ impl App {
             }
         }
 
+        self.ms_gizmo_drag(ui, ray);
+
         // ---- tool input (same handlers as the 2D map)
         let (pressed, down, released, mods) = ui.input(|i| (i.pointer.primary_pressed(), i.pointer.primary_down(), i.pointer.primary_released(), i.modifiers));
         let r_held = ui.input(|i| i.key_down(egui::Key::R));
@@ -592,7 +602,7 @@ impl App {
             if self.tools.tool == Tool::Select {
                 self.pick_override = Some(pick);
                 if pick.is_none() && cellf.is_none() {
-                    self.selected = None;
+                    self.ms_empty_press(mods);
                     self.pick_override = None;
                 }
             }
@@ -607,6 +617,7 @@ impl App {
         if released {
             self.on_release(cellf);
         }
+        self.ms_box3d(ui, &rows, rect);
         if self.press.is_some() {
             ui.ctx().request_repaint();
         }
@@ -681,6 +692,7 @@ impl App {
         if let Some(e) = pick.and_then(|i| m.entities.get(i)).filter(|_| t == Tool::Select) {
             box_lines(&mut top, m, e, [1.0, 1.0, 1.0, 0.9]);
         }
+        self.ms_overlay_lines(m, &mut top);
         if let Some(g) = &gizmo {
             let active = if let Some(Press::Gizmo { axis, .. }) = &self.press { Some(*axis) } else { g.hit(ptr.unwrap_or(pos2(-1e4, -1e4))) };
             g.lines(&mut top, active);
@@ -724,6 +736,7 @@ impl App {
             painter.image(id, rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
         }
         self.srv_labels_3d(&painter, &rows, rect);
+        self.ms_paint_3d(&painter);
         if let (Some(p), Some(id), true) = (ptr, pick, t == Tool::Select) {
             let txt = format!("#{} {}", id, m.stuff_name(m.entities[id].stuff));
             let q: Pos2 = p + vec2(14.0, 14.0);

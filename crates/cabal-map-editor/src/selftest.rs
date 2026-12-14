@@ -10,7 +10,11 @@ use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver};
 use std::time::{Duration, Instant};
 
+#[path = "multisel_selftest.rs"]
+mod multisel_selftest;
+
 pub struct SelfTest {
+    shot_i_ms: usize,
     out: PathBuf,
     step: u32,
     autofill_before: Option<Vec<u32>>,
@@ -39,7 +43,7 @@ pub struct SelfTest {
 impl SelfTest {
     pub fn new(out: PathBuf, shots: Vec<crate::Shot>, bench: bool) -> SelfTest {
         let step = if shots.is_empty() && !bench { 0 } else { 100 };
-        SelfTest { out, step, autofill_before: None, wait: 0, fails: Vec::new(), t0: Instant::now(), cell: (128, 128), eid: 0, link_rx: None, export_rx: None, bake_before: None, bake_depth: 0, shots, shot_i: 0, bench, bench_stage: 0, phase_frames: 0, quiet: 0, phase_t: Instant::now(), acc: (0, 0.0, 0.0, 0.0, Instant::now()), bench_lines: Vec::new(), floor_probe: None }
+        SelfTest { shot_i_ms: 0, out, step, autofill_before: None, wait: 0, fails: Vec::new(), t0: Instant::now(), cell: (128, 128), eid: 0, link_rx: None, export_rx: None, bake_before: None, bake_depth: 0, shots, shot_i: 0, bench, bench_stage: 0, phase_frames: 0, quiet: 0, phase_t: Instant::now(), acc: (0, 0.0, 0.0, 0.0, Instant::now()), bench_lines: Vec::new(), floor_probe: None }
     }
 }
 
@@ -603,7 +607,7 @@ impl App {
                         // no Data folder next to the map: the dialog must report it instead of failing silently
                         self.st_check(e.contains("Data") || e.contains("not loaded"), &format!("autofill preview error reported: {e}"));
                         self.autofill.open = false;
-                        self.st().step = 21;
+                        self.st().step = 30;
                     } else {
                         let before = self.doc.as_ref().unwrap().mcl().attr.clone();
                         let depth = self.doc.as_ref().unwrap().ed().undo_depth().0;
@@ -625,7 +629,7 @@ impl App {
                 }
                 let same = self.doc.as_ref().unwrap().mcl().attr == before;
                 self.st_check(same, "one undo restores the grid after autofill");
-                self.st().step = 21;
+                self.st().step = 30;
             }
             21 => {
                 // New map over the job queue: becomes the current document, tools work on it, it validates
@@ -649,6 +653,7 @@ impl App {
                 self.new_map.dialog = None;
                 self.st().step = 24;
             }
+            30..=32 => self.ms_selftest(ctx),
             _ => {
                 let n = self.st().fails.len();
                 let secs = self.st().t0.elapsed().as_secs_f32();
