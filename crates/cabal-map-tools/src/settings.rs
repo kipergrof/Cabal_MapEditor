@@ -2,7 +2,7 @@
 //! environment, command-line flags (applied by the binaries on top of `Settings::resolved`).
 //!
 //! Config file: `%APPDATA%/cabal-map-editor/config.toml` (or `$CABAL_MAP_CONFIG`). Keys are all optional:
-//! `data_dir`, `workspace`, `serpent_data_dir`, `map_texture_dir`, `map_samples_dir`, `protected_dirs`.
+//! `data_dir`, `workspace`, `serpent_data_dir`, `map_texture_dir`, `map_samples_dir`, `protected_dirs`, `server_data_dir`.
 use crate::Config;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -28,6 +28,9 @@ pub struct Settings {
     /// Folders that are never written to (in addition to the Data folder and the folder of the opened file).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub protected_dirs: Vec<PathBuf>,
+    /// Server `Data` folder (`Warp.scp`, `Mobs.scp`, `Data_World/worldN-*.scp`); enables the spawn/NPC/warp layers. Read only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub server_data_dir: Option<PathBuf>,
 }
 
 pub fn config_path() -> PathBuf {
@@ -98,6 +101,9 @@ impl Settings {
         if let Some(v) = p("CABAL_MAP_SAMPLES") {
             self.map_samples_dir = Some(v);
         }
+        if let Some(v) = p("CABAL_SERVER_DATA") {
+            self.server_data_dir = Some(v);
+        }
         if let Some(v) = get("CABAL_MAP_PROTECTED") {
             self.protected_dirs.extend(v.split(';').filter(|s| !s.trim().is_empty()).map(PathBuf::from));
         }
@@ -126,6 +132,7 @@ impl Settings {
             map_texture_dir: self.map_texture_dir.clone(),
             map_samples_dir: self.map_samples_dir.clone(),
             protected_dirs: self.protected_dirs.clone(),
+            server_data_dir: self.server_data_dir.clone(),
         }
     }
 }

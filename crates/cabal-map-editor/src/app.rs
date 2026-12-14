@@ -30,6 +30,7 @@ pub enum RightTab {
     Changes,
     Ai,
     Models,
+    Server,
 }
 
 /// 3D ground look.
@@ -116,6 +117,7 @@ pub struct App {
     pub tab: Tab,
     pub right: RightTab,
     pub layers: Layers,
+    pub srv: crate::server_ui::ServerUi,
     pub selected: Option<usize>,
     pub hover: Option<(i32, i32, [f32; 2])>,
     pub press: Option<Press>,
@@ -197,6 +199,9 @@ impl App {
         if let Some(d) = &o.data_dir {
             settings.data_dir = Some(d.clone());
         }
+        if let Some(d) = &o.server_data {
+            settings.server_data_dir = Some(d.clone());
+        }
         let cfg = settings.to_config(false);
         let (shot_tx, shot_rx) = channel();
         let ctx = cc.egui_ctx.clone();
@@ -228,6 +233,7 @@ impl App {
             tab: Tab::Map3D,
             right: RightTab::Entities,
             layers: Layers { ground: GroundMode::Textured, colour: true, ground2d: false, shade: false, blocked: true, grid: false, blocks: true, entities: true, npcs: true, warps: true, water: true },
+            srv: crate::server_ui::ServerUi::new(o.world),
             selected: None,
             hover: None,
             press: None,
@@ -327,7 +333,7 @@ impl App {
     }
 
     pub fn modified(&self) -> bool {
-        self.doc.as_ref().map_or(false, |d| d.modified)
+        self.doc.as_ref().map_or(false, |d| d.modified) || self.srv_modified()
     }
 
     /// Asks before discarding unsaved changes (skipped in test mode).
@@ -706,10 +712,10 @@ impl App {
                 i.key_pressed(Key::Delete),
             )
         });
-        if undo {
+        if undo && !self.srv_hotkey(false) {
             self.undo();
         }
-        if redo {
+        if redo && !self.srv_hotkey(true) {
             self.redo();
         }
         if dup {
@@ -915,6 +921,7 @@ impl App {
             ui.checkbox(&mut l.npcs, "NPC markers");
             ui.checkbox(&mut l.warps, "Warp rects");
             ui.checkbox(&mut l.water, "Water");
+            self.srv_layer_checks(ui);
             ui.separator();
             if let Some(d) = self.doc.as_mut() {
                 crate::water_ui::panel(ui, d);
@@ -1127,7 +1134,7 @@ impl App {
             ui.separator();
         }
         ui.horizontal(|ui| {
-            for (t, n) in [(RightTab::Entities, "Entities"), (RightTab::Textures, "Textures"), (RightTab::Changes, "Changes"), (RightTab::Models, "Models"), (RightTab::Ai, "AI activity")] {
+            for (t, n) in [(RightTab::Entities, "Entities"), (RightTab::Textures, "Textures"), (RightTab::Changes, "Changes"), (RightTab::Models, "Models"), (RightTab::Server, "Server"), (RightTab::Ai, "AI activity")] {
                 ui.selectable_value(&mut self.right, t, n);
             }
         });
@@ -1138,6 +1145,7 @@ impl App {
             RightTab::Changes => self.changes(ui),
             RightTab::Ai => self.ai_panel(ui),
             RightTab::Models => self.models_panel(ui),
+            RightTab::Server => self.server_panel(ui),
         }
     }
 
@@ -1360,6 +1368,7 @@ impl eframe::App for App {
                 ctx.request_repaint();
             }
         }
+        self.srv_tick();
         self.set_title(&ctx);
         self.hotkeys(&ctx);
         egui::Panel::top("menu").show(ui, |ui| {

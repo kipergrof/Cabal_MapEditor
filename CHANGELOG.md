@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Water: sea tiles are drawn in the 3D view as a translucent animated surface at the map's reflect level (Layers > Water), tinted in the 2D view, CLI `render --overlay water` and MCP `map_view`. Water level / colour / operation / bump / speed are editable with undo (panel, `map_set_water`); `map_info` reports the water.
+- Server spawns, NPCs and warps: new `cabal-server-data` crate (lossless `.scp` reader/writer, typed spawn/NPC/warp/species views), viewport layers in 2D, minimap and 3D with picking, dragging, an inspector tab, checks and a save that writes only changed files below the workspace. New setting `server_data_dir` (`CABAL_SERVER_DATA`, `--server-data`), MCP tools `spawns_list`, `spawn_add`, `spawn_update`, `spawn_delete`, `npcs_list`, `npc_move`, `warps_list`, `server_save`, CLI `cabal-map spawns`, and the `spawns` / `server_npcs` / `server_warps` render overlays.
 
 ## 0.2.0
 

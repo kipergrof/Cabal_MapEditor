@@ -63,6 +63,7 @@ impl App {
         }
 
         self.draw_layers(&painter, rect);
+        self.srv_draw_2d(&painter, rect);
 
         // pointer state
         let ptr = ui.input(|i| i.pointer.hover_pos());
@@ -324,6 +325,9 @@ impl App {
     }
 
     pub fn on_press(&mut self, ctx: &egui::Context, c: [f32; 2], mods: egui::Modifiers, r_held: bool) {
+        if self.srv_press(c) {
+            return;
+        }
         let cell = (c[0].floor() as i32, c[1].floor() as i32);
         let world = [c[0] * CELL, c[1] * CELL];
         let tool = self.tools.tool;
@@ -398,6 +402,9 @@ impl App {
     }
 
     pub fn on_hold(&mut self, cellf: Option<[f32; 2]>, _mods: egui::Modifiers) {
+        if self.srv_hold(cellf) {
+            return;
+        }
         let Some(c) = cellf else { return };
         let cell = (c[0].floor() as i32, c[1].floor() as i32);
         let repeat = self.tools.tool == Tool::Height && self.tools.height_mode != HeightMode::Flatten;
@@ -458,6 +465,9 @@ impl App {
     }
 
     pub fn on_release(&mut self, cellf: Option<[f32; 2]>) {
+        if self.srv_release() {
+            return;
+        }
         let Some(p) = self.press.take() else { return };
         let cell = cellf.map(|c| (c[0].floor() as i32, c[1].floor() as i32));
         match p {

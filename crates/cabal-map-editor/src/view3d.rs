@@ -346,7 +346,7 @@ impl Gizmo {
     }
 }
 
-fn project(rows: &[[f32; 4]; 4], rect: Rect, p: V3) -> Option<Pos2> {
+pub(crate) fn project(rows: &[[f32; 4]; 4], rect: Rect, p: V3) -> Option<Pos2> {
     let c = |r: &[f32; 4]| r[0] * p[0] + r[1] * p[1] + r[2] * p[2] + r[3];
     let w = c(&rows[3]);
     if w < 1.0 {
@@ -673,6 +673,7 @@ impl App {
                 }
             }
         }
+        self.srv_lines_3d(m, &mut lines, &mut top);
         if let Some(e) = self.selected.and_then(|i| m.entities.get(i)) {
             box_lines(&mut top, m, e, [1.0, 0.9, 0.2, 1.0]);
         }
@@ -720,6 +721,7 @@ impl App {
         if let Some(id) = tex {
             painter.image(id, rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
         }
+        self.srv_labels_3d(&painter, &rows, rect);
         if let (Some(p), Some(id), true) = (ptr, pick, t == Tool::Select) {
             let txt = format!("#{} {}", id, m.stuff_name(m.entities[id].stuff));
             let q: Pos2 = p + vec2(14.0, 14.0);

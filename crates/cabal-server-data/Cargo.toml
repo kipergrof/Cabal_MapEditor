@@ -1,0 +1,13 @@
+[package]
+name = "cabal-server-data"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Lossless reader/writer for CABAL server world text files (.scp): monster spawns, NPCs, warps, species"
+
+[dependencies]
+encoding_rs = "0.8"
+
+[dev-dependencies]
+cabal-map = { path = "../cabal-map" }

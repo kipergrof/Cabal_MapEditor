@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/cabal-map", "crates/cabal-map-cli", "crates/cabal-map-tools", "crates/cabal-map-editor", "crates/cabal-mapfile", "crates/cabal-ebm"]
+members = ["crates/cabal-map", "crates/cabal-map-cli", "crates/cabal-map-tools", "crates/cabal-map-editor", "crates/cabal-mapfile", "crates/cabal-ebm", "crates/cabal-server-data"]
 
 [workspace.package]
 version = "0.2.0"

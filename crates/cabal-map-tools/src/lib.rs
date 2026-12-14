@@ -11,6 +11,7 @@ use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 
 pub mod export;
+pub mod server;
 pub mod settings;
 
 const MAX_VIEW: u32 = 1280;
@@ -27,11 +28,13 @@ pub struct Config {
     pub map_samples_dir: Option<PathBuf>,
     /// Never written to (recursively), besides `data_dir`.
     pub protected_dirs: Vec<PathBuf>,
+    /// Server `Data` folder (read only; also write-protected).
+    pub server_data_dir: Option<PathBuf>,
 }
 
 impl Default for Config {
     fn default() -> Config {
-        Config { workspace: settings::default_workspace(), allow_overwrite: false, data_dir: None, serpent_data_dir: None, map_texture_dir: None, map_samples_dir: None, protected_dirs: Vec::new() }
+        Config { workspace: settings::default_workspace(), allow_overwrite: false, data_dir: None, serpent_data_dir: None, map_texture_dir: None, map_samples_dir: None, protected_dirs: Vec::new(), server_data_dir: None }
     }
 }
 
@@ -39,6 +42,8 @@ pub struct Session {
     pub ed: Editor,
     pub source: PathBuf,
     pub orig_bytes: Vec<u8>,
+    /// Server spawns/NPCs/warps of this map's world, loaded on demand (see `server`).
+    pub server: Option<cabal_server_data::ServerWorld>,
 }
 
 pub struct Sessions {
@@ -94,6 +99,9 @@ pub fn json_to_result(v: &Value) -> ToolResult {
 
 /// Tools that change the document (the GUI refuses them while "Allow AI edits" is off).
 pub fn is_edit_tool(name: &str) -> bool {
+    if server::READ_ONLY.contains(&name) {
+        return false;
+    }
     !matches!(
         name,
         "map_info" | "map_view" | "map_get_cells" | "map_list_entities" | "map_list_textures" | "map_list_npcs" | "map_list_warps" | "map_list_models" | "map_diff" | "map_validate" | "map_save" | "map_export_map" | "map_focus" | "map_select"
@@ -268,6 +276,12 @@ impl Sessions {
         }
         if name == "map_export_map" {
             return self.export_map(&a);
+        }
+        if server::OWNS.contains(&name) {
+            return server::call(self, name, &a);
+        }
+        if name == "map_view" {
+            server::preload_overlays(self, &a);
         }
         let sess = self.session_a(&a)?;
         match name {
@@ -521,7 +535,7 @@ impl Sessions {
         }
         self.counter += 1;
         let id = format!("m{}", self.counter);
-        let sess = Session { ed, source: p.clone(), orig_bytes: raw };
+        let sess = Session { ed, source: p.clone(), orig_bytes: raw, server: None };
         let mut s = format!("opened {} as session '{}'\n{}", p.display(), id, info_text(&sess));
         s += &format!("\nmodel data dir: {}", sess.ed.data_dir.as_ref().map_or("not found (add_entity needs bounds for new models)".into(), |d| d.display().to_string()));
         self.sessions.insert(id.clone(), sess);
@@ -656,11 +670,12 @@ fn view(s: &mut Session, a: &A) -> ToolResult {
         Some(Value::String(x)) => x.clone(),
         _ => "blocked".into(),
     };
+    let (ov, marks) = server::split_overlays(s, &ov);
     let m = &s.ed.mcl;
     match kind {
         "view" => {
             let ground = a.bool("ground", false);
-            let o = ViewOptions { size, ground, ..Default::default() }.with_overlays(&ov).map_err(e2s)?;
+            let o = ViewOptions { size, ground, marks, ..Default::default() }.with_overlays(&ov).map_err(e2s)?;
             let v = render::render_view(m, rect, &o).map_err(e2s)?;
             let mut t = format!("view cells x {}..{} z {}..{}, {}x{} px ({:.1} px/cell). image x = world X (cell cx), image y = world Z (cell cz); overlays: {}; ground: {}", rect.x0, rect.x1, rect.z0, rect.z1, v.width, v.height, v.px_per_cell, ov, if ground { "textured" } else { "colour map" });
             if !v.legend.is_empty() {
@@ -884,6 +899,7 @@ pub fn tool_defs(attached: bool) -> Vec<Value> {
             true,
         ),
     ];
+    v.extend(server::tool_defs());
     if attached {
         for t in v.iter_mut() {
             if t["name"] == "map_view" {

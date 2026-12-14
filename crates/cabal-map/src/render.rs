@@ -7,6 +7,19 @@ use crate::ground::{self, Combine, Ground};
 use crate::mcl::*;
 use crate::{Error, Result};
 
+/// Caller-supplied overlay item, in cell units (`x1`/`z1` exclusive). `dot` draws a square marker at (x0, z0) instead of an outline.
+#[derive(Clone, Debug)]
+pub struct Mark {
+    pub x0: f32,
+    pub z0: f32,
+    pub x1: f32,
+    pub z1: f32,
+    pub colour: [u8; 3],
+    /// Digits, '-' and ',' only (the preview font).
+    pub label: String,
+    pub dot: bool,
+}
+
 #[derive(Clone, Debug)]
 pub struct ViewOptions {
     pub size: u32,
@@ -19,11 +32,12 @@ pub struct ViewOptions {
     pub ground: bool,
     pub combine: Combine,
     pub water: bool,
+    pub marks: Vec<Mark>,
 }
 
 impl Default for ViewOptions {
     fn default() -> Self {
-        ViewOptions { size: 768, blocked: false, grid: false, entities: false, npcs: false, warps: false, water: false, ground: false, combine: Combine::AddSigned }
+        ViewOptions { size: 768, blocked: false, grid: false, entities: false, npcs: false, warps: false, water: false, ground: false, combine: Combine::AddSigned, marks: Vec::new() }
     }
 }
 
@@ -259,6 +273,20 @@ pub fn render_view(mcl: &Mcl, rect: Rect, o: &ViewOptions) -> Result<View> {
         for w in &mcl.warps {
             let f = |v: i32, c0: i32| ((v as f32 / CELL - c0 as f32) * ppc) as i32;
             cv.outline(f(w.rect[0], rect.x0), f(w.rect[1], rect.z0), f(w.rect[2], rect.x0), f(w.rect[3], rect.z0), [0, 255, 255]);
+        }
+    }
+    for m in &o.marks {
+        let f = |v: f32, c0: i32| ((v - c0 as f32) * ppc) as i32;
+        let (px, py) = (f(m.x0, rect.x0), f(m.z0, rect.z0));
+        if m.dot {
+            if rect.contains(m.x0.floor() as i32, m.z0.floor() as i32) {
+                cv.fill(px - 4, py - 4, px + 4, py + 4, [255, 255, 255], 1.0);
+                cv.fill(px - 3, py - 3, px + 3, py + 3, m.colour, 1.0);
+                cv.text(px + 6, py - 2, &m.label, 1, m.colour);
+            }
+        } else if m.x1 > rect.x0 as f32 && m.x0 <= (rect.x1 + 1) as f32 && m.z1 > rect.z0 as f32 && m.z0 <= (rect.z1 + 1) as f32 {
+            cv.outline(px, py, f(m.x1, rect.x0) - 1, f(m.z1, rect.z0) - 1, m.colour);
+            cv.text(px + 2, py + 2, &m.label, 1, m.colour);
         }
     }
     Ok(View { png: cv.png()?, width: w, height: h, px_per_cell: ppc, legend })

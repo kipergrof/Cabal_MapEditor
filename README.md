@@ -43,6 +43,7 @@ Precedence (highest first): command-line flags, environment variables, config fi
 |---|---|---|---|
 | `data_dir` | `CABAL_DATA` | `--data-dir` | Game client `Data` folder (models are read from `Data\Object`) |
 | `workspace` | `CABAL_MAP_WORKSPACE` | `--workspace` | Default output folder for Save As / exports (default `Documents\CabalMapEditor`) |
+| `server_data_dir` | `CABAL_SERVER_DATA` | `--server-data` | Server `Data` folder (`Warp.scp`, `Mobs.scp`, `Data_World\worldN-mmap.scp` / `worldN-npc.scp`); enables the spawn, NPC and warp layers. Read only |
 | `serpent_data_dir` | `CABAL_SERPENT_DATA` | `--serpent-data` | `Data` folder of the original editor's workspace; enables "Export to Serpent workspace" (hidden when unset) |
 | `map_texture_dir` | `CABAL_MAP_TEXTURES` | `--textures` | Original editor texture library; lets `.map` export reuse existing texture files |
 | `map_samples_dir` | `CABAL_MAP_SAMPLES` | `--samples` | Folder of original `.map` files; supplies per-texture parameters for `.map` export |
@@ -76,6 +77,16 @@ Korean names need a Windows system CJK font (Malgun Gothic, Gulim, ...); none is
 ### Water
 
 Sea tiles (`.ewt` objects) are drawn as one translucent surface at the map's `ReflectLevel`, tinted with the map's water colour and gently animated (Layers > Water, default on; the 2D map tints the cells below the surface). The left panel edits level, colour, operation, bump and speed with undo; MCP: `map_set_water`, water line in `map_info`, `overlays: "water"` in `map_view`, `cabal-map render --overlay water`. Format details: `docs/mcl-format.md`.
+
+## Server spawns, NPCs and warps
+
+With a server Data folder configured (`server_data_dir`), the editor loads the text files of the opened map's world (`worldN-mmap.scp`, `worldN-npc.scp`, `Warp.scp`, `Mobs.scp`) and adds three layers to the 2D map, the minimap and the 3D view:
+
+- **Server spawns**: green rectangles (the cells a species spawns in) labelled `species Llevel xN` (N = rectangles of that species in the world). Orange = the reference cell is blocked or the rectangle leaves the map, red = every cell is blocked.
+- **Server NPCs**: magenta markers with the NPC index; gate NPCs show their destination (`-> w2 (82,236)`).
+- **Server warps**: cyan diamonds at the arrival cells that land in this world (rows of `Warp.scp`).
+
+The world number comes from the map file name (`world_NN.mcl`); the Server tab (right panel) can override it. With the Select tool, click a marker or rectangle (model objects keep click priority over the large spawn rectangles) and drag it to another cell; the Server tab edits species, rectangle, respawn interval and the other fields, adds (button, then click the map), duplicates and deletes spawns, lists the checks (blocked cells, outside the map, unknown species) and saves. Server edits have their own undo stack: Ctrl+Z / Ctrl+Y act on it while the Server tab is shown. **Save to workspace** writes only the changed files, formatting preserved byte for byte, to `<workspace>\server_data\` (`Data_World\...`, `Warp.scp`), never into the server Data folder. `Warp.scp` is shared by all worlds. Format notes: `docs/server-data-format.md`.
 
 ## Saving and exporting
 
@@ -137,6 +148,11 @@ All tools take an optional `map` (session id from `map_open`, default: the last 
 | `map_save` | Write a new `.mcl`; with `tmap_base` also the synced server tmap: the blocked bit is synced over the whole 256x256 grid by default, `sync_rect` restricts it to the edited area and keeps the base elsewhere |
 | `map_export_map` | Export to the original editor's `.map` source |
 | `map_focus`, `map_select` | Attached only: move the user's view / selection |
+| `spawns_list` | Server spawn rectangles of the map's world (species level/HP from `Mobs.scp`) plus blocked-cell / outside-map issues; needs `server_data_dir`, world from the map file name or `world` |
+| `spawn_add`, `spawn_update`, `spawn_delete` | Add, change or delete a server spawn (index from `spawns_list`); in memory until `server_save` |
+| `npcs_list`, `npc_move` | Server NPC rows with gate destinations (not the `.mcl` markers of `map_list_npcs`); move one to a cell |
+| `warps_list` | Warp arrival cells in this world and the gate NPCs that offer warps |
+| `server_save` | Write the changed server files below `<workspace>/server_data` (never into the server Data folder). `map_view` also takes the overlays `spawns`, `server_npcs`, `server_warps` |
 
 The GUI's control endpoint is newline-delimited JSON on `127.0.0.1` only (default port 47631, falls back to a random one), protected by a random token stored in `%LOCALAPPDATA%\cabal-map-editor\endpoint.json`.
 
@@ -145,7 +161,8 @@ The GUI's control endpoint is newline-delimited JSON on `127.0.0.1` only (defaul
     cabal-map info <mcl>
     cabal-map roundtrip <mcl...> | --all <dir>
     cabal-map validate <mcl> [--tmap <worldN-tmap.bin>]
-    cabal-map render <mcl> [--rect x0,z0,x1,z1 | --block N] [--overlay blocked,grid,entities,npcs,warps] [--ground] [--size N] [--kind view|heightmap|attr] -o out.png
+    cabal-map render <mcl> [--rect x0,z0,x1,z1 | --block N] [--overlay blocked,grid,entities,npcs,warps,spawns,server_npcs,server_warps] [--world N] [--ground] [--size N] [--kind view|heightmap|attr] -o out.png
+    cabal-map spawns --world N [--map <mcl>] [--species S] [--rect x0,z0,x1,z1] [--limit N]
     cabal-map export-tmap <mcl> --base <tmap> -o <out>
     cabal-map to-map <mcl> [--out <dir>] [--data <original-editor Data dir>] [--keep-shop] [--overwrite]
     cabal-map mcp [--attach | --headless] [--allow-overwrite]
@@ -177,7 +194,7 @@ Opens a real window, drives the tool code paths, the control endpoint, saving an
     cargo test --release --jobs 8                       # synthetic fixtures, no game files needed
     scripts\test-with-data.ps1 -Data <client Data> [-Samples <original .map folder>] [-Textures <texture library>]
 
-Format notes: `docs/mcl-format.md`, `docs/ebm-format.md`, `docs/map-format.md`. See `CONTRIBUTING.md` and `CHANGELOG.md`.
+Format notes: `docs/mcl-format.md`, `docs/ebm-format.md`, `docs/map-format.md`, `docs/server-data-format.md`. The server-data tests that read real files need `CABAL_SERVER_DATA` (and `CABAL_DATA` for the map alignment check); without them they print `skipped` and pass. See `CONTRIBUTING.md` and `CHANGELOG.md`.
 
 ## License
 

@@ -211,6 +211,7 @@ version = "0.2.0"
 dependencies = [
  "cabal-map",
  "cabal-map-tools",
+ "cabal-server-data",
  "serde_json",
 ]
 
@@ -222,6 +223,7 @@ dependencies = [
  "cabal-ebm",
  "cabal-map",
  "cabal-map-tools",
+ "cabal-server-data",
  "eframe",
  "image",
  "rfd",
@@ -235,6 +237,7 @@ dependencies = [
  "base64",
  "cabal-map",
  "cabal-mapfile",
+ "cabal-server-data",
  "dirs",
  "serde",
  "serde_json",
@@ -247,6 +250,14 @@ version = "0.2.0"
 dependencies = [
  "cabal-map",
  "image",
+]
+
+[[package]]
+name = "cabal-server-data"
+version = "0.2.0"
+dependencies = [
+ "cabal-map",
+ "encoding_rs",
 ]
 
 [[package]]

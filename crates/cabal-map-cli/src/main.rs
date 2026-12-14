@@ -1,5 +1,6 @@
 //! `cabal-map` CLI: headless inspection/conversion of CABAL `.mcl` maps plus the MCP server (`cabal-map mcp`).
 mod mcp;
+mod spawns;
 
 use cabal_map::edit::Rect;
 use cabal_map::mcl::{client_block_md5, md5_field, Mcl};
@@ -14,15 +15,16 @@ const USAGE: &str = "cabal-map <command>
   info <mcl>
   roundtrip <mcl...> | --all <dir>
   validate <mcl> [--tmap <file>]
-  render <mcl> [--rect x0,z0,x1,z1 | --block N] [--overlay blocked,grid,entities,npcs,warps] [--ground] [--size N] [--kind view|heightmap|attr] -o out.png
+  render <mcl> [--rect x0,z0,x1,z1 | --block N] [--overlay blocked,grid,entities,npcs,warps,spawns,server_npcs,server_warps] [--world N] [--ground] [--size N] [--kind view|heightmap|attr] -o out.png
+  spawns --world N [--map <mcl>] [--species S] [--rect x0,z0,x1,z1] [--limit N]   monster spawn table of a world (server data)
   export-tmap <mcl> --base <tmap> -o <out>
   to-map <mcl> [--out <dir>] [--data <original-editor Data dir>] [--textures <dir>] [--samples <dir>] [--keep-shop] [--overwrite] [--world N]
   mcp [--attach | --headless] [--allow-overwrite]
   settings                       print the effective settings and the config file location
 
 Shared flags (override the environment and the config file): --workspace <dir>, --data-dir <client Data dir>,
-  --serpent-data <dir>, --textures <dir>, --samples <dir>, --protect <dir>
-Environment: CABAL_DATA, CABAL_MAP_WORKSPACE, CABAL_SERPENT_DATA, CABAL_MAP_TEXTURES, CABAL_MAP_SAMPLES, CABAL_MAP_PROTECTED (; separated), CABAL_MAP_CONFIG
+  --serpent-data <dir>, --server-data <server Data dir>, --textures <dir>, --samples <dir>, --protect <dir>
+Environment: CABAL_DATA, CABAL_MAP_WORKSPACE, CABAL_SERPENT_DATA, CABAL_SERVER_DATA, CABAL_MAP_TEXTURES, CABAL_MAP_SAMPLES, CABAL_MAP_PROTECTED (; separated), CABAL_MAP_CONFIG
 Config file: %APPDATA%/cabal-map-editor/config.toml";
 
 struct Args {
@@ -71,6 +73,9 @@ fn settings_from(a: &Args) -> Settings {
     if let Some(v) = p(&["--serpent-data"]) {
         s.serpent_data_dir = Some(v);
     }
+    if let Some(v) = p(&["--server-data"]) {
+        s.server_data_dir = Some(v);
+    }
     if let Some(v) = p(&["--textures"]) {
         s.map_texture_dir = Some(v);
     }
@@ -93,6 +98,7 @@ fn main() -> ExitCode {
         "roundtrip" => cmd_roundtrip(rest),
         "validate" => cmd_validate(rest),
         "render" => cmd_render(rest),
+        "spawns" => spawns::run(rest),
         "export-tmap" => cmd_export_tmap(rest),
         "to-map" => cmd_to_map(rest),
         "settings" => {
@@ -134,8 +140,8 @@ fn main() -> ExitCode {
 fn toml_text(s: &Settings) -> String {
     let c = s.to_config(false);
     format!(
-        "data_dir = {:?}\nserpent_data_dir = {:?}\nmap_texture_dir = {:?}\nmap_samples_dir = {:?}\nprotected_dirs = {:?}",
-        c.data_dir, c.serpent_data_dir, c.map_texture_dir, c.map_samples_dir, c.protected_dirs
+        "data_dir = {:?}\nserpent_data_dir = {:?}\nserver_data_dir = {:?}\nmap_texture_dir = {:?}\nmap_samples_dir = {:?}\nprotected_dirs = {:?}",
+        c.data_dir, c.serpent_data_dir, c.server_data_dir, c.map_texture_dir, c.map_samples_dir, c.protected_dirs
     )
 }
 
@@ -248,7 +254,8 @@ fn cmd_render(rest: &[String]) -> Result<bool, String> {
     let out = a.get(&["-o"]).ok_or("missing -o out.png")?;
     let png = match a.get(&["--kind"]).unwrap_or("view") {
         "view" => {
-            let mut o = ViewOptions { size, ground: a.has("--ground"), ..Default::default() }.with_overlays(a.get(&["--overlay"]).unwrap_or("")).map_err(|e| e.to_string())?;
+            let (ov, marks) = spawns::overlay_marks(&a, path, a.get(&["--overlay"]).unwrap_or(""))?;
+            let mut o = ViewOptions { size, ground: a.has("--ground"), marks, ..Default::default() }.with_overlays(&ov).map_err(|e| e.to_string())?;
             if a.get(&["--ground-combine"]) == Some("modulate") {
                 o.combine = cabal_map::ground::Combine::Modulate;
             }

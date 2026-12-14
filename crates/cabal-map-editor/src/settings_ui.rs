@@ -9,6 +9,7 @@ pub struct Draft {
     pub data_dir: String,
     pub workspace: String,
     pub serpent: String,
+    pub server: String,
     pub textures: String,
     pub samples: String,
     pub protected: String,
@@ -31,6 +32,7 @@ impl Draft {
             data_dir: txt(&s.data_dir),
             workspace: txt(&s.workspace),
             serpent: txt(&s.serpent_data_dir),
+            server: txt(&s.server_data_dir),
             textures: txt(&s.map_texture_dir),
             samples: txt(&s.map_samples_dir),
             protected: s.protected_dirs.iter().map(|p| p.to_string_lossy().into_owned()).collect::<Vec<_>>().join("\n"),
@@ -44,6 +46,7 @@ impl Draft {
             data_dir: opt(&self.data_dir),
             workspace: opt(&self.workspace),
             serpent_data_dir: opt(&self.serpent),
+            server_data_dir: opt(&self.server),
             map_texture_dir: opt(&self.textures),
             map_samples_dir: opt(&self.samples),
             protected_dirs: self.protected.lines().filter_map(opt).collect(),
@@ -100,6 +103,7 @@ impl App {
             };
             row(ui, "Game Data folder  ", &mut d.data_dir, "client Data folder (Map, Object, ...)");
             row(ui, "Workspace         ", &mut d.workspace, &settings::default_workspace().to_string_lossy());
+            row(ui, "Server Data folder", &mut d.server, "optional: Warp.scp, Mobs.scp, Data_World (spawn/NPC/warp layers; read only)");
             ui.separator();
             ui.label(egui::RichText::new("Optional: original map editor (.map export)").strong());
             row(ui, "Editor Data folder", &mut d.serpent, "enables File > Export to Serpent workspace");

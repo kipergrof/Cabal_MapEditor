@@ -6,6 +6,7 @@ mod control;
 mod doc;
 mod export;
 mod selftest;
+mod server_ui;
 mod settings_ui;
 mod util;
 mod view3d;
@@ -44,14 +45,16 @@ pub struct Opts {
     pub no_ai_edits: bool,
     pub workspace: Option<PathBuf>,
     pub data_dir: Option<PathBuf>,
+    pub server_data: Option<PathBuf>,
+    pub world: Option<u32>,
     pub self_test: Option<(PathBuf, PathBuf)>,
 }
 
-const USAGE: &str = "cabal-map-editor [file.mcl] [--port N] [--workspace DIR] [--data-dir DIR] [--no-control] [--no-ai-edits] [--ground textured|colour|flat]\n  cabal-map-editor --self-test <file.mcl> --out <dir>\n  (--test-mode: off-screen window, accepts the `shutdown` control request)";
+const USAGE: &str = "cabal-map-editor [file.mcl] [--port N] [--workspace DIR] [--data-dir DIR] [--server-data DIR] [--world N] [--no-control] [--no-ai-edits] [--ground textured|colour|flat]\n  cabal-map-editor --self-test <file.mcl> --out <dir>\n  (--test-mode: off-screen window, accepts the `shutdown` control request)";
 
 fn parse_args() -> Result<Opts, String> {
     let raw: Vec<String> = std::env::args().skip(1).collect();
-    let mut o = Opts { shots: Vec::new(), bench: false, ground: None, align: None, file: None, port: cabal_map_tools::endpoint::DEFAULT_PORT, no_control: false, test_mode: false, no_ai_edits: false, workspace: None, data_dir: None, self_test: None };
+    let mut o = Opts { shots: Vec::new(), bench: false, ground: None, align: None, file: None, port: cabal_map_tools::endpoint::DEFAULT_PORT, no_control: false, test_mode: false, no_ai_edits: false, workspace: None, data_dir: None, server_data: None, world: None, self_test: None };
     let (mut st, mut out) = (None, None);
     let mut clean = false;
     let mut i = 0;
@@ -65,6 +68,8 @@ fn parse_args() -> Result<Opts, String> {
             "--port" => o.port = val(&mut i)?.parse().map_err(|_| "bad --port")?,
             "--workspace" => o.workspace = Some(PathBuf::from(val(&mut i)?)),
             "--data-dir" => o.data_dir = Some(PathBuf::from(val(&mut i)?)),
+            "--server-data" => o.server_data = Some(PathBuf::from(val(&mut i)?)),
+            "--world" => o.world = Some(val(&mut i)?.parse().map_err(|_| "bad --world")?),
             "--no-control" => o.no_control = true,
             "--no-ai-edits" => o.no_ai_edits = true,
             "--test-mode" => o.test_mode = true,
