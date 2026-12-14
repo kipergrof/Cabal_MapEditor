@@ -1,6 +1,7 @@
 //! The open document: tool sessions (shared with the MCP code), GPU texture caches and derived draw data.
 use crate::util::*;
 use cabal_map::dxt;
+use cabal_map::ground::{self, Combine, Ground};
 use cabal_map::edit::Editor;
 use cabal_map::mcl::*;
 use cabal_map_tools::{call_tool, Config, Sessions};
@@ -36,6 +37,11 @@ pub struct Doc {
     pub ver: u64,
     hashes: Hashes,
     pub block_tex: Vec<Option<TextureHandle>>,
+    /// composed ground look per block for the 2D map (built on demand)
+    pub ground_tex: Vec<Option<TextureHandle>>,
+    ground_cpu: Option<Ground>,
+    ground_keys: Vec<u64>,
+    ground_tex_hash: u64,
     pub attr_tex: Option<TextureHandle>,
     pub shade_tex: Option<TextureHandle>,
     pub feet: Vec<EntFoot>,
@@ -65,6 +71,10 @@ impl Doc {
             ver: 0,
             hashes: Hashes { color: vec![0; BLOCKS], ..Default::default() },
             block_tex: (0..BLOCKS).map(|_| None).collect(),
+            ground_tex: (0..BLOCKS).map(|_| None).collect(),
+            ground_cpu: None,
+            ground_keys: vec![u64::MAX; BLOCKS],
+            ground_tex_hash: 0,
             attr_tex: None,
             shade_tex: None,
             feet: Vec::new(),
@@ -177,6 +187,43 @@ impl Doc {
         }
         let ed = &self.sess.sessions[&self.id].ed;
         self.modified = !ed.diff().is_empty();
+    }
+
+    /// Brings the composed 2D ground images in line with the document; at most `budget` blocks per call.
+    /// Returns true while blocks are still stale.
+    pub fn refresh_ground2d(&mut self, ctx: &egui::Context, budget: usize) -> bool {
+        let mcl = &self.sess.sessions[&self.id].ed.mcl;
+        let mut th: u64 = mcl.textures.len() as u64;
+        for t in &mcl.textures {
+            th = th.rotate_left(13) ^ hash_bytes(t);
+        }
+        if self.ground_cpu.is_none() || th != self.ground_tex_hash {
+            self.ground_cpu = Some(Ground::build(mcl));
+            self.ground_tex_hash = th;
+            self.ground_keys = vec![u64::MAX; BLOCKS];
+        }
+        let g = self.ground_cpu.as_mut().unwrap();
+        let mut done = 0;
+        for j in 0..BLOCKS {
+            let key = ground::block_key(mcl, j) ^ hash_bytes(&mcl.color_maps[j]).rotate_left(17);
+            if key == self.ground_keys[j] {
+                continue;
+            }
+            if done >= budget {
+                return true;
+            }
+            done += 1;
+            g.refresh_block(mcl, j);
+            self.ground_keys[j] = key;
+            if let Some(img) = g.block_image(mcl, j, Combine::AddSigned) {
+                let ci = ColorImage::from_rgb([img.w, img.h], &img.rgb);
+                match &mut self.ground_tex[j] {
+                    Some(t) => t.set(ci, TextureOptions::LINEAR),
+                    None => self.ground_tex[j] = Some(ctx.load_texture(format!("gr{}", j), ci, TextureOptions::LINEAR)),
+                }
+            }
+        }
+        false
     }
 
     pub fn thumb(&mut self, ctx: &egui::Context, i: usize) -> Option<TextureHandle> {

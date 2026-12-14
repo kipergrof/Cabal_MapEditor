@@ -8,13 +8,13 @@ All values little-endian. String = u16 length + CP949 bytes (no NUL). Bool = u32
 
 | # | Section | Layout |
 |---|---|---|
-| 1 | header | u32 version; u32 md5 field; i32 MapStyle; **u32 flag (version >= 0x3EE only)**; f32 ReflectLevel (water/glass plane Y); D3DLIGHT9 104 B; f32 FogStart; f32 FogEnd; u32 FogColor. 128 B (0x3ED) / 132 B |
+| 1 | header | u32 version; u32 md5 field; i32 MapStyle; **u32 flag (version >= 0x3EE only)**; f32 ReflectLevel (water/glass plane Y); D3DLIGHT9 104 B; f32 FogStart; f32 FogEnd; u32 FogColor. 132 B (0x3ED) / 136 B (0x3EE+) |
 | 2 | env objects | i32 n; n x { string model, f32 minTime, f32 maxTime, i32 frequency, u32 autoIntensity } |
 | 3 | map textures | i32 n; n x { i32 size; DDS bytes (DXT1, typically 128x128, no mips); size 0 = NULL } |
 | 4 | terrain | i32 count (always 1); i32 indexX; i32 indexZ; f32 height[257][257] (x-major, `[x*257+z]`); u32 attr[256][256] (`[cx*256+cz]`) |
 | 5 | colour maps | 64 x { i32 size; DDS }. 256x256 DXT1, 32896 B, no mips (8 px per cell). Index j = bx*8+bz |
 | 6 | terrain meshes | 64 blocks (j = bx*8+bz): vMin(3f) vMax(3f), then Mesh1 (PCT, sparse detail layer) and Mesh2 (PT, base layer covering every cell) |
-| 7 | stuffs | i32 n; n x { string model path (relative to `Data\`), vMin 3f, vMax 3f } - the model table with local bounds, not placements |
+| 7 | stuffs | i32 n; n x { string model path (relative to `Data\Object\`: `Object\boss\x.EBM` is the file `Data\Object\Object\boss\x.EBM`), vMin 3f, vMax 3f } - the model table with local bounds, not placements |
 | 8 | NPCs | i32 n; n x { string name, pos 3f, quat 4f, scale 3f, i32 stuffIdx, u32 type, i32 tag, i32 id } |
 | 9 | stepables | i32 n; n x { pos, quat, scale, i32 stuffIdx } (44 B) |
 | 10 | warps | i32 n; n x { RECT 4 x i32, i32 target (low16 world, high16 index) } (20 B) |
@@ -28,7 +28,18 @@ All values little-endian. String = u16 length + CP949 bytes (no NUL). Bool = u32
 Mesh = u32 exists; if non-zero: i32 faces, i32 verts, verts[] (PCT 24 B = xyz, u32 diffuse, uv; PT 20 B = xyz, uv), u16 idx[3*faces], u32 faceAttr[faces], i32 texCount, i32 texIdx[texCount].
 - Vertex positions are world-absolute in the file.
 - faceAttr = global texture id (section 3); texIdx = the distinct set of ids used by the mesh.
-- PCT diffuse is unused in practice; lighting comes from the colour map.
+- PCT diffuse carries the blend alpha (byte 0, all four bytes equal): see "Ground look". Lighting comes from the colour map.
+
+## Ground look
+
+What the 3D viewport and `cabal-map render --ground` draw (`crates/cabal-map/src/ground.rs`):
+
+- Per cell, `tile1` = the Mesh1 face texture (absent in most cells) and `tile2` = the Mesh2 face texture. Texture ids index section 3.
+- Each Mesh1 vertex carries an alpha byte in its diffuse. It is the weight of **tile2**: 0 = tile1 only, 255 = tile2 only; the colour is `lerp(tile1, tile2, alpha/255)` with the alpha interpolated over the cell. Evidence from the data (worlds of both clients): along the edge of a blended patch, the neighbouring tile2-only cell uses tile2's texture where the edge alpha is 255 and tile1's texture where it is 0 (e.g. 8217 vs 90 and 15568 vs 173 edges in one map, other maps alike). Cells without a Mesh1 face show tile2 only.
+- Vertex UVs are used as stored (units = texture repeats): `(x, 32 - z)` in cell units of the block for CoordSize 1 and `(x/2, 32.5 - z/2)` for CoordSize 2; textures wrap. Each cell's four corner UVs are read back from its two triangles, so no scale is assumed.
+- Map textures are DXT1 (128, 256 or 512 px, no mips); mip chains are generated on load.
+- Colour map combine: `result = clamp(tile + (colourmap - 0.5))`, i.e. D3DTOP_ADDSIGNED (0x80 is neutral). Plain modulate (`tile * colourmap`) would make every map dark: colour maps average 0.28-0.44 luminance and at most 6 % of the cells exceed 0.75, while a sand map with a 0.51 mean tile and a 0.39 mean colour map gives 0.41 (add-signed) vs 0.20 (modulate). Modulate-by-two gives about the same averages as add-signed, so the data alone cannot rule it out.
+- Cells whose faces use a NULL / non-DXT1 texture, or whose mesh does not map onto the cell grid, fall back to the colour map alone. In the 2011-era client 49 blocks (world 19) do; in an EP39 client 177 blocks (worlds 19, 66, 67) do.
 
 ## Versions
 

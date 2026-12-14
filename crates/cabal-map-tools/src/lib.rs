@@ -330,14 +330,73 @@ impl Sessions {
                 let r = sess.ed.add_entity(a.req_str("model")?, a.vec3("pos")?.ok_or("missing 'pos' [x,y,z]")?, rot, sc, bounds).map_err(e2s)?;
                 rep(sess, r)
             }
+            "map_add_entities" => {
+                let arr = a.0.get("items").and_then(|v| v.as_array()).ok_or("missing 'items' array")?;
+                let mut items = Vec::with_capacity(arr.len());
+                for (i, it) in arr.iter().enumerate() {
+                    let ia = A(it);
+                    let ctx = |e: String| format!("item {}: {}", i, e);
+                    let rot = match (ia.vec("rotation", 4).map_err(ctx)?, ia.f("yaw").map_err(ctx)?) {
+                        (Some(q), _) => [q[0], q[1], q[2], q[3]],
+                        (None, y) => quat_from_euler_deg(y.unwrap_or(0.0), 0.0, 0.0),
+                    };
+                    let scale = match (ia.vec3("scale").map_err(ctx)?, ia.f("factor").map_err(ctx)?) {
+                        (Some(s), _) => s,
+                        (None, Some(f)) => [f; 3],
+                        _ => [1.0; 3],
+                    };
+                    let bounds = match (ia.vec3("bounds_min").map_err(ctx)?, ia.vec3("bounds_max").map_err(ctx)?) {
+                        (Some(l), Some(h)) => Some((l, h)),
+                        _ => None,
+                    };
+                    items.push(NewEntity { model: ia.req_str("model").map_err(ctx)?.to_string(), pos: ia.vec3("pos").map_err(ctx)?.ok_or_else(|| ctx("missing 'pos'".into()))?, rot, scale, bounds });
+                }
+                let r = sess.ed.add_entities(&items).map_err(e2s)?;
+                rep(sess, r)
+            }
+            "map_clear" => {
+                let what: Vec<&str> = a.0.get("what").and_then(|v| v.as_array()).ok_or("missing 'what' array")?.iter().filter_map(|x| x.as_str()).collect();
+                let r = sess.ed.clear(&what).map_err(e2s)?;
+                rep(sess, r)
+            }
+            "map_prune_models" => {
+                let r = sess.ed.prune_models().map_err(e2s)?;
+                rep(sess, r)
+            }
+            "map_set_grid" => {
+                let rect = a.rect()?;
+                let heights = match a.0.get("heights") {
+                    None | Some(Value::Null) => None,
+                    Some(Value::Array(v)) => Some(v.iter().map(|x| x.as_f64().map(|f| f as f32).ok_or("'heights' must be numbers")).collect::<Result<Vec<f32>, _>>()?),
+                    _ => return Err("'heights' must be an array of numbers".into()),
+                };
+                let attr = match a.0.get("attr") {
+                    None | Some(Value::Null) => None,
+                    Some(Value::Array(v)) => Some(v.iter().map(|x| x.as_u64().filter(|n| *n <= u32::MAX as u64).map(|n| n as u32).ok_or("'attr' must be unsigned integers")).collect::<Result<Vec<u32>, _>>()?),
+                    _ => return Err("'attr' must be an array of integers".into()),
+                };
+                if heights.is_none() && attr.is_none() {
+                    return Err("give 'heights' and/or 'attr'".into());
+                }
+                let r = sess.ed.set_grid(rect, heights.as_deref(), attr.as_deref()).map_err(e2s)?;
+                rep(sess, r)
+            }
+            "map_paint_image" => {
+                let rect = a.rect()?;
+                let b64 = a.req_str("rgba")?;
+                let raw = base64::engine::general_purpose::STANDARD.decode(b64).map_err(|e| format!("'rgba' is not base64: {}", e))?;
+                let r = sess.ed.paint_image(rect, &raw, a.f("opacity")?.unwrap_or(1.0)).map_err(e2s)?;
+                rep(sess, r)
+            }
             "map_delete_entity" => {
                 let r = sess.ed.delete_entity(a.req_u("id")?).map_err(e2s)?;
                 rep(sess, r)
             }
             "map_set_blocked" => {
                 let rect = a.rect()?;
-                let bit = a.u("bit")?.unwrap_or(1) as u32;
-                let r = sess.ed.set_attr_bit(rect, bit, a.bool("blocked", true)).map_err(e2s)?;
+                // 0x1F = the five defined attribute bits
+                let mask = if a.bool("all_bits", false) { 0x1F } else { a.u("bit")?.unwrap_or(1) as u32 };
+                let r = sess.ed.set_attr_bit(rect, mask, a.bool("blocked", true)).map_err(e2s)?;
                 rep(sess, r)
             }
             "map_set_height" => {
@@ -488,6 +547,13 @@ impl Sessions {
             return Err("'tmap_out' needs 'tmap_base'".into());
         }
         let md5_name = a.str("md5_name").map(String::from);
+        let sync_rect = a.rect_opt("sync_rect")?;
+        if let Some(r) = sync_rect {
+            r.check().map_err(e2s)?;
+            if tmap_base.is_none() {
+                return Err("'sync_rect' needs 'tmap_base'".into());
+            }
+        }
         let source = self.session_a(a)?.source.clone();
         let mut protect: Vec<&Path> = vec![&source];
         if let Some(b) = &tmap_base {
@@ -517,13 +583,17 @@ impl Sessions {
         s += &format!("\nvalidation errors: {}", errs);
         if let (Some(b), Some(t)) = (&tmap_base, &tmap_out) {
             let mut tm = Tmap::load(b).map_err(e2s)?;
-            let before = tm.diff_blocked(&sess.ed.mcl.attr).len();
-            let n = tm.sync_from_attr(&sess.ed.mcl.attr);
+            let before = tm.diff_blocked_in(&sess.ed.mcl.attr, sync_rect).len();
+            let n = tm.sync_from_attr_in(&sess.ed.mcl.attr, sync_rect);
             if let Some(parent) = t.parent() {
                 std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
             }
             tm.save(t).map_err(e2s)?;
-            s += &format!("\nsaved tmap {} (base mismatches {}, dwords written {})", t.display(), before, n);
+            let scope = match sync_rect {
+                Some(r) => format!("cells {},{},{},{} only", r.x0, r.z0, r.x1, r.z1),
+                None => "whole grid".to_string(),
+            };
+            s += &format!("\nsaved tmap {} (synced: {}; base mismatches {}, dwords written {})", t.display(), scope, before, n);
         }
         Ok(vec![Out::Text(s)])
     }
@@ -559,7 +629,14 @@ fn info_text(s: &Session) -> String {
 }
 
 fn view(s: &mut Session, a: &A) -> ToolResult {
-    let rect = a.rect_or_block()?.unwrap_or(Rect::new(0, 0, 255, 255));
+    // rects are inclusive (cells 0..255); an end of exactly 256 can only mean "exclusive end" and is read as 255
+    let mut rect = a.rect_or_block()?.unwrap_or(Rect::new(0, 0, 255, 255));
+    if rect.x1 == 256 {
+        rect.x1 = 255;
+    }
+    if rect.z1 == 256 {
+        rect.z1 = 255;
+    }
     let size = a.u("size")?.unwrap_or(640) as u32;
     let size = size.min(MAX_VIEW);
     let kind = a.str("kind").unwrap_or("view");
@@ -571,9 +648,10 @@ fn view(s: &mut Session, a: &A) -> ToolResult {
     let m = &s.ed.mcl;
     match kind {
         "view" => {
-            let o = ViewOptions { size, ..Default::default() }.with_overlays(&ov).map_err(e2s)?;
+            let ground = a.bool("ground", false);
+            let o = ViewOptions { size, ground, ..Default::default() }.with_overlays(&ov).map_err(e2s)?;
             let v = render::render_view(m, rect, &o).map_err(e2s)?;
-            let mut t = format!("view cells x {}..{} z {}..{}, {}x{} px ({:.1} px/cell). image x = world X (cell cx), image y = world Z (cell cz); overlays: {}", rect.x0, rect.x1, rect.z0, rect.z1, v.width, v.height, v.px_per_cell, ov);
+            let mut t = format!("view cells x {}..{} z {}..{}, {}x{} px ({:.1} px/cell). image x = world X (cell cx), image y = world Z (cell cz); overlays: {}; ground: {}", rect.x0, rect.x1, rect.z0, rect.z1, v.width, v.height, v.px_per_cell, ov, if ground { "textured" } else { "colour map" });
             if !v.legend.is_empty() {
                 t += "\nentity markers (colour = model; numbers = entity ids):";
                 for (n, c, k) in &v.legend {
@@ -738,8 +816,8 @@ pub fn tool_defs(attached: bool) -> Vec<Value> {
         tool("map_info", "Header and counts of the open map: entities, models, NPCs, warps, textures, height range, blocked cells, undo depth.", json!({}), &[], true),
         tool(
             "map_view",
-            "Render a top-down PNG of an area so you can see it. Overlays: blocked (red), grid (cell/8/32 lines with coordinates), entities (dots + ids), npcs, warps. kind=heightmap or attr gives those exports instead.",
-            json!({"rect": rect, "block": {"type": "integer", "minimum": 0, "maximum": 63, "description": "32x32-cell block bx*8+bz instead of rect; omit both for the whole map"}, "overlays": {"type": "string", "description": "comma list: blocked,grid,entities,npcs,warps (default blocked)"}, "size": {"type": "integer", "minimum": 16, "maximum": 1280, "description": "longest side in px (default 640)"}, "kind": {"type": "string", "enum": ["view", "heightmap", "attr"]}}),
+            "Render a top-down PNG of an area so you can see it. Overlays: blocked (red), grid (cell/8/32 lines with coordinates), entities (dots + ids), npcs, warps. kind=heightmap or attr gives those exports instead. The rect is inclusive (cells 0..255); an end coordinate of 256 is accepted and read as 255.",
+            json!({"rect": rect, "block": {"type": "integer", "minimum": 0, "maximum": 63, "description": "32x32-cell block bx*8+bz instead of rect; omit both for the whole map"}, "overlays": {"type": "string", "description": "comma list: blocked,grid,entities,npcs,warps (default blocked)"}, "size": {"type": "integer", "minimum": 16, "maximum": 1280, "description": "longest side in px (default 640)"}, "ground": {"type": "boolean", "description": "compose the real ground (tile textures + colour map, kind=view only; default false = colour map only)"}, "kind": {"type": "string", "enum": ["view", "heightmap", "attr"]}}),
             &[],
             true,
         ),
@@ -749,9 +827,14 @@ pub fn tool_defs(attached: bool) -> Vec<Value> {
         tool("map_rotate_entity", "Rotate an entity by yaw/pitch/roll degrees (yaw about the vertical Y axis; positive direction not verified against the client). Relative unless absolute=true.", json!({"id": id, "yaw": {"type": "number"}, "pitch": {"type": "number"}, "roll": {"type": "number"}, "absolute": {"type": "boolean"}}), &["id"], true),
         tool("map_scale_entity", "Scale an entity: 'factor' multiplies (uniform), 'scale' [sx,sy,sz] sets absolute values.", json!({"id": id, "factor": {"type": "number"}, "scale": v3("absolute scale"), "absolute": {"type": "boolean"}}), &["id"], true),
         tool("map_clone_entity", "Duplicate an entity, offset by 'offset' (default [100,0,0]). Returns the new id.", json!({"id": id, "offset": v3("world units")}), &["id"], true),
-        tool("map_add_entity", "Place a model. 'model' is the stuff path (e.g. Object\\boss\\x.EBM); a new table entry is created from the .EBM header when the model is not in the map yet.", json!({"model": {"type": "string"}, "pos": v3("world x,y,z (y relative to terrain)"), "yaw": {"type": "number", "description": "degrees"}, "rotation": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4, "description": "quaternion x,y,z,w instead of yaw"}, "scale": v3("default [1,1,1]"), "factor": {"type": "number"}, "bounds_min": v3("only for models without a readable .EBM"), "bounds_max": v3("see bounds_min")}), &["model", "pos"], true),
+        tool("map_add_entity", "Place a model. 'model' is the stuff path relative to Data\\Object (e.g. Object\\boss\\x.EBM = file Data\\Object\\Object\\boss\\x.EBM); a new table entry is created from the .EBM header when the model is not in the map yet and is stored exactly as given (slashes become backslashes).", json!({"model": {"type": "string"}, "pos": v3("world x,y,z (y relative to terrain)"), "yaw": {"type": "number", "description": "degrees"}, "rotation": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4, "description": "quaternion x,y,z,w instead of yaw"}, "scale": v3("default [1,1,1]"), "factor": {"type": "number"}, "bounds_min": v3("only for models without a readable .EBM"), "bounds_max": v3("see bounds_min")}), &["model", "pos"], true),
+        tool("map_add_entities", "Place many models in one undo step (all-or-nothing). Each item takes the arguments of map_add_entity.", json!({"items": {"type": "array", "items": {"type": "object", "properties": {"model": {"type": "string"}, "pos": v3("world x,y,z (y relative to terrain)"), "yaw": {"type": "number"}, "rotation": {"type": "array", "items": {"type": "number"}}, "scale": v3("default [1,1,1]"), "factor": {"type": "number"}, "bounds_min": v3("only for models without a readable .EBM"), "bounds_max": v3("see bounds_min")}, "required": ["model", "pos"]}}}), &["items"], true),
+        tool("map_clear", "Remove whole object sections: entities, npcs, stepables, warps, mobs, sounds (sound map, ambience map and sets).", json!({"what": {"type": "array", "items": {"type": "string", "enum": ["entities", "npcs", "stepables", "warps", "mobs", "sounds"]}}}), &["what"], true),
+        tool("map_prune_models", "Drop model table entries no entity, NPC or stepable uses (references are renumbered).", json!({}), &[], true),
+        tool("map_set_grid", "Bulk terrain write for a cell rect. heights: (w+1)*(h+1) vertex heights, x-major (index (x-x0)*(h+1)+(z-z0)); attr: w*h full attribute dwords, x-major (index (x-x0)*h+(z-z0)). Either may be omitted.", json!({"rect": rect, "heights": {"type": "array", "items": {"type": "number"}}, "attr": {"type": "array", "items": {"type": "integer"}}}), &["rect"], true),
+        tool("map_paint_image", "Blend an RGBA image into the colour map: 8 px per cell, rgba = base64 of (w*8)x(h*8) pixels, row = Z, column = X; alpha is the per-pixel opacity (scaled by 'opacity').", json!({"rect": rect, "rgba": {"type": "string", "description": "base64 RGBA bytes"}, "opacity": {"type": "number", "minimum": 0, "maximum": 1}}), &["rect", "rgba"], true),
         tool("map_delete_entity", "Delete an entity (higher ids shift down).", json!({"id": id}), &["id"], true),
-        tool("map_set_blocked", "Block or unblock cells (attribute bit 0x01; other bits via 'bit': 2 no-battle, 4 town, 8 low attack, 16 high attack). The server tmap needs map_save with tmap_base.", json!({"rect": rect, "block": {"type": "integer"}, "blocked": {"type": "boolean", "description": "default true"}, "bit": {"type": "integer", "description": "single bit, default 1"}}), &[], true),
+        tool("map_set_blocked", "Block or unblock cells (attribute bit 0x01; other bits via 'bit': 2 no-battle, 4 town, 8 low attack, 16 high attack; 'bit' is a mask, so 3 sets blocked + no-battle, and all_bits covers all five). The server tmap needs map_save with tmap_base.", json!({"rect": rect, "block": {"type": "integer"}, "blocked": {"type": "boolean", "description": "default true"}, "bit": {"type": "integer", "description": "bit mask, default 1; several bits at once are allowed (e.g. 3 = blocked + no-battle)"}, "all_bits": {"type": "boolean", "description": "act on all five defined attribute bits (mask 0x1F) instead of 'bit'; with blocked=false this clears every flag of the cells"}}), &[], true),
         tool("map_set_height", "Set ('value') or raise ('delta') terrain height on the vertices of the rect (cells x0..x1+1); terrain mesh vertices follow.", json!({"rect": rect, "block": {"type": "integer"}, "value": {"type": "number"}, "delta": {"type": "number"}}), &[], true),
         tool("map_flatten", "Flatten terrain in a rect to a height or to its average.", json!({"rect": rect, "block": {"type": "integer"}, "target": {"description": "number or \"average\" (default)"}}), &[], true),
         tool("map_smooth", "Box-blur terrain heights in a rect (radius 1..16 vertices).", json!({"rect": rect, "block": {"type": "integer"}, "radius": {"type": "integer", "minimum": 1, "maximum": 16}}), &[], true),
@@ -768,8 +851,8 @@ pub fn tool_defs(attached: bool) -> Vec<Value> {
         tool("map_validate", "Structural checks (counts, indices, mesh/height consistency, optional tmap comparison, client xdata block).", json!({"tmap": {"type": "string", "description": "path of a server worldN-tmap.bin to compare"}}), &[], true),
         tool(
             "map_save",
-            "Write the edited map to a new file (relative paths resolve against the workspace). Refuses the opened file, the game Data folder and configured protected folders unless the server runs with --allow-overwrite. With tmap_base the matching server tmap is written too.",
-            json!({"out_path": {"type": "string"}, "tmap_base": {"type": "string", "description": "existing worldN-tmap.bin to patch"}, "tmap_out": {"type": "string", "description": "default: workspace/<base file name>"}, "md5_name": {"type": "string", "description": "file name used in the header md5 field (default: out_path file name)"}}),
+            "Write the edited map to a new file (relative paths resolve against the workspace). Refuses the opened file, the game Data folder and configured protected folders unless the server runs with --allow-overwrite. With tmap_base the matching server tmap is written too (blocked bit synced over the whole grid unless sync_rect restricts it).",
+            json!({"out_path": {"type": "string"}, "tmap_base": {"type": "string", "description": "existing worldN-tmap.bin to patch"}, "sync_rect": {"type": "array", "items": {"type": "integer"}, "minItems": 4, "maxItems": 4, "description": "[x0,z0,x1,z1] cells (inclusive): sync the blocked bit only inside this rect and keep the base tmap elsewhere. Default: the whole 256x256 grid"}, "tmap_out": {"type": "string", "description": "default: workspace/<base file name>"}, "md5_name": {"type": "string", "description": "file name used in the header md5 field (default: out_path file name)"}}),
             &["out_path"],
             true,
         ),

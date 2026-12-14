@@ -2,6 +2,7 @@
 pub mod dxt;
 pub mod edit;
 pub mod font;
+pub mod ground;
 pub mod mcl;
 pub mod render;
 pub mod testdata;

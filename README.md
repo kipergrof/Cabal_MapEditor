@@ -69,7 +69,7 @@ Open with File > Open, by command-line argument, or by dropping a `.mcl` on the 
 | Colour paint (C) | colour, opacity, size, eyedropper (button or Alt+click) |
 | Colour clone (K) | drag a source rectangle, click to paste its colours |
 
-Ctrl+Z / Ctrl+Y undo/redo (16 steps), Ctrl+O open, Ctrl+S Save As, G grid, F focus selection. 3D cameras: **Free** (right-drag look, WASD/QE, Shift = x4), **Orbit** (right-drag orbit, wheel distance, middle-drag pan), game-camera preset. The 2D map tab and the minimap show the baked colour maps (wheel zoom, right/middle drag pans, Home fits). Right panel: entities, textures, changes (diff and validation), models (load status, failures), AI activity.
+Ctrl+Z / Ctrl+Y undo/redo (16 steps), Ctrl+O open, Ctrl+S Save As, G grid, F focus selection. 3D cameras: **Free** (right-drag look, WASD/QE, Shift = x4), **Orbit** (right-drag orbit, wheel distance, middle-drag pan), game-camera preset. The 2D map tab and the minimap show the baked colour maps (the layer "Ground textures (2D)" composes the real ground instead) (wheel zoom, right/middle drag pans, Home fits). Right panel: entities, textures, changes (diff and validation), models (load status, failures), AI activity.
 
 Korean names need a Windows system CJK font (Malgun Gothic, Gulim, ...); none is bundled.
 
@@ -106,6 +106,33 @@ Modes:
 
 Typical flow: `map_open`, `map_view`, edits, `map_diff`, `map_validate`, `map_save` (with `tmap_base` to also write the synced server tmap), `map_export_map`.
 
+### MCP tools
+
+All tools take an optional `map` (session id from `map_open`, default: the last opened map). Rects are `[x0,z0,x1,z1]` cells, inclusive, 0..255 (1 cell = 100 world units).
+
+| Tool | Purpose |
+|---|---|
+| `map_open` | Open a `.mcl` in memory (never modified); returns a session id |
+| `map_info` | Header, counts, height range, blocked cells, undo depth |
+| `map_view` | Top-down PNG of a rect/block: `overlays` (blocked, grid, entities, npcs, warps), `kind` (view, heightmap, attr), `ground: true` for the composed ground look (default: colour map only); a rect end of 256 is read as 255. Attached: `screenshot: true` returns the real 3D viewport |
+| `map_get_cells` | Text grid of walkable/blocked cells (max 4096 cells) with a height summary |
+| `map_list_entities`, `map_list_npcs`, `map_list_warps`, `map_list_models`, `map_list_textures` | Listings (model names are relative to `Data\Object`) |
+| `map_add_entity` | Place a model; a model that is not in the table yet gets an entry from its `.EBM` header, stored exactly as given |
+| `map_add_entities` | Place many models in one undo step, all-or-nothing |
+| `map_move_entity`, `map_rotate_entity`, `map_scale_entity`, `map_clone_entity`, `map_delete_entity` | Edit one placed model |
+| `map_clear` | Empty whole sections: entities, npcs, stepables, warps, mobs, sounds |
+| `map_prune_models` | Drop model table entries nothing uses (references renumbered) |
+| `map_set_blocked` | Set/clear attribute bits on a rect: `bit` is a mask (several bits per call), `all_bits` covers all five defined bits |
+| `map_set_height`, `map_flatten`, `map_smooth` | Terrain height edits (mesh vertices follow) |
+| `map_set_grid` | Bulk write of heights and/or full attribute dwords for a rect |
+| `map_set_face_texture` | Per-face terrain texture (base / detail / both layer) |
+| `map_paint_colormap`, `map_copy_colormap` | Colour map painting and copying (8 px per cell) |
+| `map_paint_image` | Blend an RGBA image into the colour map (base64, per-pixel alpha) |
+| `map_undo`, `map_redo`, `map_diff`, `map_validate` | History, change summary, structural checks |
+| `map_save` | Write a new `.mcl`; with `tmap_base` also the synced server tmap: the blocked bit is synced over the whole 256x256 grid by default, `sync_rect` restricts it to the edited area and keeps the base elsewhere |
+| `map_export_map` | Export to the original editor's `.map` source |
+| `map_focus`, `map_select` | Attached only: move the user's view / selection |
+
 The GUI's control endpoint is newline-delimited JSON on `127.0.0.1` only (default port 47631, falls back to a random one), protected by a random token stored in `%LOCALAPPDATA%\cabal-map-editor\endpoint.json`.
 
 ## CLI
@@ -113,23 +140,23 @@ The GUI's control endpoint is newline-delimited JSON on `127.0.0.1` only (defaul
     cabal-map info <mcl>
     cabal-map roundtrip <mcl...> | --all <dir>
     cabal-map validate <mcl> [--tmap <worldN-tmap.bin>]
-    cabal-map render <mcl> [--rect x0,z0,x1,z1 | --block N] [--overlay blocked,grid,entities,npcs,warps] [--size N] [--kind view|heightmap|attr] -o out.png
+    cabal-map render <mcl> [--rect x0,z0,x1,z1 | --block N] [--overlay blocked,grid,entities,npcs,warps] [--ground] [--size N] [--kind view|heightmap|attr] -o out.png
     cabal-map export-tmap <mcl> --base <tmap> -o <out>
     cabal-map to-map <mcl> [--out <dir>] [--data <original-editor Data dir>] [--keep-shop] [--overwrite]
     cabal-map mcp [--attach | --headless] [--allow-overwrite]
     cabal-map settings
 
-The shared flags from the configuration table work on every command that needs them.
+The shared flags from the configuration table work on every command that needs them. `render --ground` composes the real ground (tile textures blended by the vertex alpha, then the colour map) instead of the bare colour map; the rect is inclusive (cells 0..255).
 
 ## Rendering and performance
 
-Terrain: one 33x33 mesh per 32x32-cell block, textured with the baked colour maps, frustum culled. Models: real `.ebm` meshes (mip-mapped, anisotropic) with the client's alpha modes (opaque, alpha test, blend, additive), loaded on background threads with an LRU GPU budget (default 768 MB); failed models stay as grey boxes and are listed with the reason in the Models tab. Placement follows the client's transform (S * R(quaternion) * T, terrain height added to Y). On an NVIDIA RTX 5070, the heaviest EP39 map (21.7k entities) renders the default whole-map view in about 1.3 ms of render + GPU time.
+Terrain: one mesh per 32x32-cell block (four vertices per cell), frustum culled. The ground is drawn as the client does: tile1/tile2 textures from the map (texture array, mip-mapped, 16x anisotropic, UVs from the map's own meshes) blended by the per-vertex alpha, then the baked colour map combined with add-signed (`tile + colourmap - 0.5`). The viewport toggle `3D ground` switches between textured, colour map only and flat; face-texture, height and colour edits update only the affected blocks. Cells with unusable mesh data fall back to the colour map; the status text counts such blocks. See `docs/mcl-format.md`, "Ground look". Models: real `.ebm` meshes (mip-mapped, anisotropic) with the client's alpha modes (opaque, alpha test, blend, additive), loaded on background threads with an LRU GPU budget (default 768 MB); failed models stay as grey boxes and are listed with the reason in the Models tab. Placement follows the client's transform (S * R(quaternion) * T, terrain height added to Y). On an NVIDIA RTX 5070, the heaviest EP39 map (21.7k entities) renders the default whole-map view in about 1.3 ms of render + GPU time (textured ground included).
 
 ## Self-test
 
-    cabal-map-editor --self-test <mcl> --out <dir> [--shot name,cellX,cellZ[,dist[,pitch[,yaw]]]] [--bench]
+    cabal-map-editor --self-test <mcl> --out <dir> [--shot name,cellX,cellZ[,dist[,pitch[,yaw[,lift]]]]]... [--shot-clean] [--ground textured|colour|flat] [--bench]
 
-Opens a real window, drives the tool code paths, the control endpoint, saving and reloading, writes screenshots to `<dir>`, prints `SELFTEST PASS/FAIL` and exits. `--align-report <mcl>` prints a statistic of how well the model placement agrees with the blocked cells.
+Opens a real window, drives the tool code paths, the control endpoint, saving and reloading, writes screenshots to `<dir>` (`area_<name>.png` for every `--shot`; `lift` raises the orbit target above the ground, in world units, for eye-level views; `--shot-clean` hides the blocked overlay), prints `SELFTEST PASS/FAIL` and exits. `--align-report <mcl>` prints a statistic of how well the model placement agrees with the blocked cells.
 
 ## Troubleshooting
 

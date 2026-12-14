@@ -14,7 +14,7 @@ const USAGE: &str = "cabal-map <command>
   info <mcl>
   roundtrip <mcl...> | --all <dir>
   validate <mcl> [--tmap <file>]
-  render <mcl> [--rect x0,z0,x1,z1 | --block N] [--overlay blocked,grid,entities,npcs,warps] [--size N] [--kind view|heightmap|attr] -o out.png
+  render <mcl> [--rect x0,z0,x1,z1 | --block N] [--overlay blocked,grid,entities,npcs,warps] [--ground] [--size N] [--kind view|heightmap|attr] -o out.png
   export-tmap <mcl> --base <tmap> -o <out>
   to-map <mcl> [--out <dir>] [--data <original-editor Data dir>] [--textures <dir>] [--samples <dir>] [--keep-shop] [--overwrite] [--world N]
   mcp [--attach | --headless] [--allow-overwrite]
@@ -171,6 +171,7 @@ fn cmd_info(rest: &[String]) -> Result<bool, String> {
         m.warps.len(),
         m.textures.len()
     );
+    println!("{}", cabal_map::ground::GroundDiag::of(&cabal_map::ground::all_blocks(&m)).text());
     Ok(true)
 }
 
@@ -232,7 +233,7 @@ fn cmd_validate(rest: &[String]) -> Result<bool, String> {
 }
 
 fn cmd_render(rest: &[String]) -> Result<bool, String> {
-    let a = Args::parse(rest, &[]);
+    let a = Args::parse(rest, &["--ground"]);
     let path = need(&a, "<mcl>")?;
     let m = Mcl::load(path).map_err(|e| e.to_string())?;
     let rect = if let Some(r) = a.get(&["--rect"]) {
@@ -247,7 +248,10 @@ fn cmd_render(rest: &[String]) -> Result<bool, String> {
     let out = a.get(&["-o"]).ok_or("missing -o out.png")?;
     let png = match a.get(&["--kind"]).unwrap_or("view") {
         "view" => {
-            let o = ViewOptions { size, ..Default::default() }.with_overlays(a.get(&["--overlay"]).unwrap_or("")).map_err(|e| e.to_string())?;
+            let mut o = ViewOptions { size, ground: a.has("--ground"), ..Default::default() }.with_overlays(a.get(&["--overlay"]).unwrap_or("")).map_err(|e| e.to_string())?;
+            if a.get(&["--ground-combine"]) == Some("modulate") {
+                o.combine = cabal_map::ground::Combine::Modulate;
+            }
             let v = render::render_view(&m, rect, &o).map_err(|e| e.to_string())?;
             for (n, c, k) in &v.legend {
                 println!("rgb({},{},{}) x{} {}", c[0], c[1], c[2], k, n);

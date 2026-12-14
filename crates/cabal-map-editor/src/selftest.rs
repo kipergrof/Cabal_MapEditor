@@ -29,12 +29,14 @@ pub struct SelfTest {
     phase_t: Instant,
     acc: (u32, f32, f32, f32, Instant),
     bench_lines: Vec<String>,
+    /// (cell x, cell z, texture) painted with the floor brush; the renderer's ground table must follow
+    floor_probe: Option<(i32, i32, u32)>,
 }
 
 impl SelfTest {
     pub fn new(out: PathBuf, shots: Vec<crate::Shot>, bench: bool) -> SelfTest {
         let step = if shots.is_empty() && !bench { 0 } else { 100 };
-        SelfTest { out, step, wait: 0, fails: Vec::new(), t0: Instant::now(), cell: (128, 128), eid: 0, link_rx: None, export_rx: None, shots, shot_i: 0, bench, bench_stage: 0, phase_frames: 0, quiet: 0, phase_t: Instant::now(), acc: (0, 0.0, 0.0, 0.0, Instant::now()), bench_lines: Vec::new() }
+        SelfTest { out, step, wait: 0, fails: Vec::new(), t0: Instant::now(), cell: (128, 128), eid: 0, link_rx: None, export_rx: None, shots, shot_i: 0, bench, bench_stage: 0, phase_frames: 0, quiet: 0, phase_t: Instant::now(), acc: (0, 0.0, 0.0, 0.0, Instant::now()), bench_lines: Vec::new(), floor_probe: None }
     }
 }
 
@@ -180,6 +182,12 @@ impl App {
                 if i < self.st().shots.len() {
                     let sh = self.st().shots[i].clone();
                     self.st_camera(sh.cell, sh.dist, sh.pitch_deg, sh.yaw_deg);
+                    self.cam.target[1] += sh.lift;
+                    if sh.clean {
+                        self.layers.blocked = false;
+                        self.layers.npcs = false;
+                        self.layers.warps = false;
+                    }
                     self.st().step = 101;
                 } else if self.st().bench {
                     self.st().bench_stage = 0;
@@ -292,6 +300,19 @@ impl App {
                 self.tools.opacity = 0.9;
                 self.tools.size = 6;
                 self.sim_stroke(ctx, Tool::Paint, (c.0, c.1 - 8), (c.0 + 3, c.1 - 8));
+                // floor brush: another tile on a few cells (live update of the 3D ground table is checked at step 2)
+                {
+                    let (fx, fz) = (c.0 - 3, c.1 - 14);
+                    let m = self.doc.as_ref().unwrap().mcl();
+                    let cur = cabal_map::ground::block_ground(m, fx as usize / 32 * 8 + fz as usize / 32).cells[(fx as usize % 32) * 32 + fz as usize % 32].t2 as u32;
+                    if let Some(t) = (1..m.textures.len() as u32).find(|t| *t != cur && !m.textures[*t as usize].is_empty()) {
+                        self.tools.tex_id = t;
+                        self.tools.layer = cabal_map::edit::Layer::Base;
+                        self.tools.size = 1;
+                        self.sim_stroke(ctx, Tool::Floor, (fx, fz), (fx, fz));
+                        self.st().floor_probe = Some((fx, fz, t));
+                    }
+                }
                 let hash_b = self.doc.as_ref().unwrap().mcl().attr.iter().map(|a| *a as u64).sum::<u64>();
                 self.st_check(hash_b != hash_a, "walkable brush changed cells");
                 // select + drag an entity with the select tool
@@ -351,6 +372,10 @@ impl App {
                 self.st_check(tg.map_or(false, |t| (t.1[1] - gy).abs() < 20.0), &format!("ray hits the terrain at the ground height ({:?} vs {:.0})", tg.map(|t| t.1[1]), gy));
                 let (txt, vis, mesh) = self.r3d.as_ref().map(|r| (r.stats_text(), r.stats.visible, r.stats.drawn_mesh)).unwrap_or_default();
                 self.st_check(vis > 0, &format!("renderer: {}", txt));
+                if let Some((fx, fz, t)) = self.st().floor_probe {
+                    let got = self.r3d.as_ref().and_then(|r| r.ground_tile(fx, fz));
+                    self.st_check(got == Some(t as u16), &format!("floor brush: 3D ground table at cell ({},{}) shows texture {:?} (expected {})", fx, fz, got, t));
+                }
                 self.st_triangle_pick_check();
                 self.st_gizmo_check();
                 println!("selftest: info {} real-model instances drawn, GPU {}", mesh, self.r3d.as_ref().map(|r| r.adapter_info.clone()).unwrap_or_default());
@@ -368,6 +393,7 @@ impl App {
                         Err(e) => self.st_check(false, &format!("3D viewport screenshot decode: {}", e)),
                     }
                     self.tab = Tab::Map2D;
+                    self.layers.ground2d = true;
                     self.st().wait = 6;
                     self.st().step = 4;
                 }

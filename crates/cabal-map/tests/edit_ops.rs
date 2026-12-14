@@ -163,3 +163,60 @@ fn validate_flags_changes_in_client_block() {
     e.mcl.env_objects.push(EnvObject { name: b"x".to_vec(), min_time: 0.0, max_time: 1.0, frequency: 1, auto_intensity: 0 });
     assert!(validate(&e.mcl, None, Some(&orig)).iter().any(|i| i.severity == Severity::Warning && i.message.contains("regenerate")));
 }
+
+#[test]
+fn bulk_ops_clear_prune_grid_image() {
+    let Some(mut e) = ed() else { return };
+    // grid: heights + attr in one call, mesh vertices follow
+    let r = Rect::new(40, 40, 43, 42);
+    let (w, h) = (r.width(), r.height());
+    let hs: Vec<f32> = (0..(w + 1) * (h + 1)).map(|i| 10.0 + i as f32).collect();
+    let at: Vec<u32> = (0..w * h).map(|i| if i % 2 == 0 { 1 } else { 0 }).collect();
+    e.set_grid(r, Some(&hs), Some(&at)).unwrap();
+    assert_eq!(e.mcl.hget(40, 40), 10.0);
+    assert_eq!(e.mcl.hget(41, 40), 10.0 + (h + 1) as f32);
+    assert_eq!(e.mcl.aget(40, 40), 1);
+    assert_eq!(e.mcl.aget(40, 41), 0);
+    assert!(e.set_grid(r, Some(&hs[1..]), None).is_err());
+    assert!(e.set_grid(r, None, Some(&at[1..])).is_err());
+    no_errors(&e);
+
+    // colour image
+    let (pw, ph) = (w * 8, h * 8);
+    let px: Vec<u8> = (0..pw * ph).flat_map(|_| [200u8, 20, 20, 255]).collect();
+    e.paint_image(r, &px, 1.0).unwrap();
+    let c = e.read_colormap(r).unwrap();
+    assert!(c.get(4, 4)[0] > 150 && c.get(4, 4)[1] < 80);
+    assert!(e.paint_image(r, &px[4..], 1.0).is_err());
+
+    // batch add is all-or-nothing and one undo step
+    let model = e.mcl.stuff_name(e.mcl.entities[0].stuff);
+    let n = e.mcl.entities.len();
+    let item = |m: &str, x: f32| NewEntity { model: m.to_string(), pos: [x, 0.0, 500.0], rot: [0.0, 0.0, 0.0, 1.0], scale: [1.0; 3], bounds: Some(([-1.0; 3], [1.0; 3])) };
+    let depth = e.undo_depth().0;
+    e.add_entities(&[item(&model, 500.0), item("Object\\nope\\two.ebm", 600.0), item("Object\\nope\\two.ebm", 700.0)]).unwrap();
+    assert_eq!(e.mcl.entities.len(), n + 3);
+    assert_eq!(e.undo_depth().0, depth + 1);
+    assert_eq!(e.mcl.stuffs.iter().filter(|s| decode_cp949(&s.name).to_lowercase().contains("two.ebm")).count(), 1);
+    let before = e.mcl.entities.len();
+    assert!(e.add_entities(&[item(&model, 500.0), item("x", f32::NAN)]).is_err());
+    assert_eq!(e.mcl.entities.len(), before);
+    assert_eq!(e.undo_depth().0, depth + 1);
+
+    // clear + prune
+    assert!(e.clear(&["bogus"]).is_err());
+    e.clear(&["entities", "npcs", "stepables", "warps", "mobs", "sounds"]).unwrap();
+    assert!(e.mcl.entities.is_empty() && e.mcl.npcs.is_empty() && e.mcl.stepables.is_empty() && e.mcl.warps.is_empty() && e.mcl.mobs.is_empty());
+    assert!(e.mcl.sound_map.iter().all(|b| *b == 0) && e.mcl.ambience_sets.is_empty());
+    e.add_entities(&[item("Object\\nope\\two.ebm", 700.0)]).unwrap();
+    let kept = e.mcl.entities[0].stuff;
+    e.prune_models().unwrap();
+    assert_eq!(e.mcl.stuffs.len(), 1);
+    assert_eq!(e.mcl.entities[0].stuff, 0);
+    assert!(kept >= 0);
+    no_errors(&e);
+    let out = common::tmp("bulk.mcl");
+    e.mcl.save(&out).unwrap();
+    let re = Mcl::load(&out).unwrap();
+    assert_eq!(re.entities.len(), 1);
+}

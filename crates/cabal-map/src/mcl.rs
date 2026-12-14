@@ -97,7 +97,7 @@ pub struct TerrainBlock {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Stuff {
-    /// CP949 path relative to `Data\`, e.g. `Object\boss\x.EBM`.
+    /// CP949 path relative to `Data\Object\`, e.g. `Object\boss\x.EBM` (file `Data\Object\Object\boss\x.EBM`).
     pub name: Vec<u8>,
     pub vmin: [f32; 3],
     pub vmax: [f32; 3],

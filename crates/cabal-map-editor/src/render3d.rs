@@ -6,6 +6,7 @@ use crate::util::*;
 use crate::xform;
 use cabal_ebm::{AlphaMode, StuffKind};
 use bytemuck::{Pod, Zeroable};
+use cabal_map::ground::{self, BlockGround, GroundDiag, GroundTextures, NO_TEX};
 use cabal_map::mcl::*;
 use eframe::egui;
 use eframe::egui_wgpu::RenderState;
@@ -24,7 +25,7 @@ pub struct Globals {
     pub view_proj: [[f32; 4]; 4],
     pub eye: [f32; 4],
     pub light: [f32; 4],
-    /// x grid, y blocked overlay, z colour map on, w unused
+    /// x grid, y blocked overlay, z ground mode (0 textured, 1 colour map, 2 flat), w unused
     pub flags: [f32; 4],
     /// brush ring: centre x, centre z, radius (0 = off)
     pub ring: [f32; 4],
@@ -40,6 +41,19 @@ struct Vert {
     pos: [f32; 3],
     nrm: [f32; 3],
     uv: [f32; 2],
+}
+
+/// Terrain vertex: four per cell (corner k = dx*2+dz); layers index the ground texture array.
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct TVert {
+    pos: [f32; 3],
+    nrm: [f32; 3],
+    uv: [f32; 2],
+    uv1: [f32; 2],
+    uv2: [f32; 2],
+    alpha: f32,
+    lay: [u16; 2],
 }
 
 #[repr(C)]
@@ -68,19 +82,27 @@ struct Globals {
 @group(0) @binding(2) var samp: sampler;
 @group(0) @binding(3) var samp_n: sampler;
 @group(0) @binding(4) var samp_w: sampler;
+@group(0) @binding(5) var samp_g: sampler;
 @group(1) @binding(0) var tex: texture_2d<f32>;
+@group(2) @binding(0) var ground: texture_2d_array<f32>;
 
 fn qrot(q: vec4<f32>, v: vec3<f32>) -> vec3<f32> {
   let t = 2.0 * cross(q.xyz, v);
   return v + q.w * t + cross(q.xyz, t);
 }
 
-struct TOut { @builtin(position) pos: vec4<f32>, @location(0) wp: vec3<f32>, @location(1) nrm: vec3<f32>, @location(2) uv: vec2<f32> };
+struct TOut {
+  @builtin(position) pos: vec4<f32>, @location(0) wp: vec3<f32>, @location(1) nrm: vec3<f32>, @location(2) uv: vec2<f32>,
+  @location(3) uv1: vec2<f32>, @location(4) uv2: vec2<f32>, @location(5) alpha: f32,
+  @location(6) @interpolate(flat) lay: vec2<u32>,
+};
 
-@vertex fn vs_terrain(@location(0) p: vec3<f32>, @location(1) n: vec3<f32>, @location(2) uv: vec2<f32>) -> TOut {
+// lay = (tile1 layer, tile2 layer) in the ground array, 0xFFFF = cell without usable textures (colour map only)
+@vertex fn vs_terrain(@location(0) p: vec3<f32>, @location(1) n: vec3<f32>, @location(2) uv: vec2<f32>,
+    @location(3) uv1: vec2<f32>, @location(4) uv2: vec2<f32>, @location(5) alpha: f32, @location(6) lay: vec2<u32>) -> TOut {
   var o: TOut;
   o.pos = g.view_proj * vec4<f32>(p, 1.0);
-  o.wp = p; o.nrm = n; o.uv = uv;
+  o.wp = p; o.nrm = n; o.uv = uv; o.uv1 = uv1; o.uv2 = uv2; o.alpha = alpha; o.lay = lay;
   return o;
 }
 
@@ -92,10 +114,23 @@ fn grid_line(cell: vec2<f32>, fw: vec2<f32>, period: f32, width_px: f32) -> f32 
 }
 
 @fragment fn fs_terrain(i: TOut) -> @location(0) vec4<f32> {
-  var base = textureSample(tex, samp, i.uv).rgb;
-  if (g.flags.z < 0.5) { base = vec3<f32>(0.42); }
-  let nl = max(dot(normalize(i.nrm), g.light.xyz), 0.0);
-  var c = base * (0.5 + 0.62 * nl);
+  // flags.z: 0 textured, 1 colour map only, 2 flat
+  let cm = textureSample(tex, samp, i.uv).rgb;
+  let valid = i.lay.y != 0xFFFFu;
+  let l1 = select(0u, i.lay.x, valid);
+  let l2 = select(0u, i.lay.y, valid);
+  let t1 = textureSample(ground, samp_g, i.uv1, l1).rgb;
+  let t2 = textureSample(ground, samp_g, i.uv2, l2).rgb;
+  var base = cm;
+  var shade = 0.5 + 0.62 * max(dot(normalize(i.nrm), g.light.xyz), 0.0);
+  if (g.flags.z > 1.5) {
+    base = vec3<f32>(0.42);
+  } else if (g.flags.z < 0.5 && valid) {
+    // the client combines tile and colour map with D3DTOP_ADDSIGNED: tile + (map - 0.5)
+    base = clamp(mix(t1, t2, i.alpha) + cm - vec3<f32>(0.5), vec3<f32>(0.0), vec3<f32>(1.0));
+    shade = 0.8 + 0.3 * max(dot(normalize(i.nrm), g.light.xyz), 0.0);
+  }
+  var c = base * shade;
   let cell = i.wp.xz / 100.0;
   let fw = fwidth(cell);
   let px = max(fwidth(i.wp.x), fwidth(i.wp.z));
@@ -188,6 +223,8 @@ struct BlockGpu {
     bind: wgpu::BindGroup,
     h_hash: u64,
     c_hash: u64,
+    /// hash of the terrain mesh faces (tile ids); `u64::MAX` = rebuild
+    g_hash: u64,
     min_y: f32,
     max_y: f32,
 }
@@ -269,6 +306,8 @@ pub struct Stats {
     pub evicted_total: usize,
     pub prepare_ms: f32,
     pub frame_ms: f32,
+    /// last build of the ground texture array (CPU decode + mips)
+    pub ground_ms: f32,
 }
 
 pub struct ModelRow {
@@ -321,6 +360,13 @@ pub struct Renderer3D {
     line_pipe: wgpu::RenderPipeline,
     top_line_pipe: wgpu::RenderPipeline,
     blocks: Vec<BlockGpu>,
+    /// per-block cell tables of the ground look
+    ground_blocks: Vec<BlockGround>,
+    ground_tex_hash: u64,
+    ground_layer_of: Vec<u16>,
+    ground_bind: wgpu::BindGroup,
+    ground_bgl: wgpu::BindGroupLayout,
+    pub ground_diag: GroundDiag,
     index_buf: wgpu::Buffer,
     index_count: u32,
     white: wgpu::BindGroup,
@@ -402,9 +448,18 @@ impl Renderer3D {
             count: None,
         };
         let samp_entry = |b: u32| wgpu::BindGroupLayoutEntry { binding: b, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), count: None };
-        let bgl0 = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: None, entries: &[uni(0), tex_entry(1), samp_entry(2), samp_entry(3), samp_entry(4)] });
+        let bgl0 = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: None, entries: &[uni(0), tex_entry(1), samp_entry(2), samp_entry(3), samp_entry(4), samp_entry(5)] });
         let tex_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: None, entries: &[tex_entry(0)] });
-        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&bgl0), Some(&tex_bgl)], immediate_size: 0 });
+        let ground_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: None,
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2Array, multisampled: false },
+                count: None,
+            }],
+        });
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&bgl0), Some(&tex_bgl), Some(&ground_bgl)], immediate_size: 0 });
 
         let globals_buf = device.create_buffer(&wgpu::BufferDescriptor { label: Some("globals"), size: std::mem::size_of::<Globals>() as u64, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor { mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, address_mode_u: wgpu::AddressMode::ClampToEdge, address_mode_v: wgpu::AddressMode::ClampToEdge, ..Default::default() });
@@ -419,6 +474,16 @@ impl Renderer3D {
             anisotropy_clamp: 8,
             ..Default::default()
         });
+        // ground tiles: wrap, trilinear, 16x anisotropic
+        let sampler_g = device.create_sampler(&wgpu::SamplerDescriptor {
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::Repeat,
+            anisotropy_clamp: 16,
+            ..Default::default()
+        });
         // 256x256 attribute overlay, filled by sync
         let attr_tex = make_texture(&device, &queue, 256, 256, &vec![0u8; 256 * 256 * 4]);
         let attr_view = attr_tex.create_view(&Default::default());
@@ -431,8 +496,10 @@ impl Renderer3D {
                 wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&sampler) },
                 wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(&sampler_n) },
                 wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::Sampler(&sampler_w) },
+                wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::Sampler(&sampler_g) },
             ],
         });
+        let ground_bind = Self::ground_bind_group(&device, &queue, &ground_bgl, &GroundTextures { size: 4, layer_of: Vec::new(), layers: vec![vec![vec![128u8; 64], vec![128u8; 16], vec![128u8; 4]]] });
         let white_tex = make_texture(&device, &queue, 1, 1, &[255, 255, 255, 255]);
         let white = device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &tex_bgl, entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&white_tex.create_view(&Default::default())) }] });
 
@@ -459,7 +526,9 @@ impl Renderer3D {
             })
         };
         let tri = wgpu::PrimitiveTopology::TriangleList;
-        let terrain_pipe = pipe("vs_terrain", "fs_terrain", &[Some(vlayout.clone())], tri, depth(true, wgpu::CompareFunction::Less), None);
+        let tattrs = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 3 => Float32x2, 4 => Float32x2, 5 => Float32, 6 => Uint16x2];
+        let tlayout = wgpu::VertexBufferLayout { array_stride: std::mem::size_of::<TVert>() as u64, step_mode: wgpu::VertexStepMode::Vertex, attributes: &tattrs };
+        let terrain_pipe = pipe("vs_terrain", "fs_terrain", &[Some(tlayout)], tri, depth(true, wgpu::CompareFunction::Less), None);
         let mpipe = |fs: &str, write: bool, blend: Option<wgpu::BlendState>| pipe("vs_model", fs, &[Some(vlayout.clone()), Some(ilayout.clone())], tri, depth(write, wgpu::CompareFunction::Less), blend);
         let pipe_opaque = mpipe("fs_opaque", true, None);
         let pipe_test = mpipe("fs_test", true, None);
@@ -473,13 +542,11 @@ impl Renderer3D {
         let line_pipe = pipe("vs_line", "fs_line", &[Some(llayout.clone())], wgpu::PrimitiveTopology::LineList, depth(false, wgpu::CompareFunction::LessEqual), Some(wgpu::BlendState::ALPHA_BLENDING));
         let top_line_pipe = pipe("vs_line", "fs_line", &[Some(llayout)], wgpu::PrimitiveTopology::LineList, depth(false, wgpu::CompareFunction::Always), Some(wgpu::BlendState::ALPHA_BLENDING));
 
-        // shared 32x32 cell index buffer for a 33x33 vertex block (vertex = i*33 + k)
+        // shared index buffer: 4 vertices per cell (corner k = dx*2+dz, cell = lx*32+lz), diagonal 0-3
         let mut idx: Vec<u16> = Vec::with_capacity(32 * 32 * 6);
-        for i in 0..32u16 {
-            for k in 0..32u16 {
-                let a = i * 33 + k;
-                idx.extend_from_slice(&[a, a + 33, a + 34, a, a + 34, a + 1]);
-            }
+        for c in 0..32 * 32u16 {
+            let a = c * 4;
+            idx.extend_from_slice(&[a, a + 2, a + 3, a, a + 3, a + 1]);
         }
         let index_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("block idx"), contents: bytemuck::cast_slice(&idx), usage: wgpu::BufferUsages::INDEX });
         let settings = RenderSettings::default();
@@ -503,6 +570,12 @@ impl Renderer3D {
             line_pipe,
             top_line_pipe,
             blocks: Vec::new(),
+            ground_blocks: Vec::new(),
+            ground_tex_hash: 0,
+            ground_layer_of: Vec::new(),
+            ground_bind,
+            ground_bgl,
+            ground_diag: GroundDiag::default(),
             index_buf,
             index_count: idx.len() as u32,
             white,
@@ -528,6 +601,13 @@ impl Renderer3D {
         }
     }
 
+    /// Tile2 texture id of a cell in the GPU ground table (`None` = colour-map fallback / not built).
+    pub fn ground_tile(&self, cx: i32, cz: i32) -> Option<u16> {
+        let (cx, cz) = (usize::try_from(cx).ok()?, usize::try_from(cz).ok()?);
+        let t = self.ground_blocks.get(cx / 32 * 8 + cz / 32)?.cells.get(cx % 32 * 32 + cz % 32)?.t2;
+        (t != NO_TEX).then_some(t)
+    }
+
     pub fn data_dir(&self) -> Option<&std::path::Path> {
         self.cache.data_dir()
     }
@@ -544,6 +624,9 @@ impl Renderer3D {
 
     pub fn reset_map(&mut self) {
         self.blocks.clear();
+        self.ground_blocks.clear();
+        self.ground_layer_of.clear();
+        self.ground_tex_hash = 0;
         self.slots.clear();
         self.lru.clear();
         self.boxes.clear();
@@ -570,8 +653,8 @@ impl Renderer3D {
     pub fn stats_text(&self) -> String {
         let s = &self.stats;
         format!(
-            "{} inst, {} visible ({} mesh, {} box), {} draws | models {} ready {} loading {} failed {} non-geometry | GPU {:.0} MB | prep {:.1} ms",
-            s.instances, s.visible, s.drawn_mesh, s.drawn_box, s.draw_calls, s.ready, s.loading, s.failed, s.unsupported, s.gpu_bytes as f64 / 1048576.0, s.prepare_ms
+            "{} inst, {} visible ({} mesh, {} box), {} draws | models {} ready {} loading {} failed {} non-geometry | GPU {:.0} MB | prep {:.1} ms | {} (textures built in {:.0} ms)",
+            s.instances, s.visible, s.drawn_mesh, s.drawn_box, s.draw_calls, s.ready, s.loading, s.failed, s.unsupported, s.gpu_bytes as f64 / 1048576.0, s.prepare_ms, self.ground_diag.text(), s.ground_ms
         )
     }
 
@@ -594,11 +677,12 @@ impl Renderer3D {
         v
     }
 
-    fn block_verts(m: &Mcl, j: usize) -> (Vec<Vert>, f32, f32) {
+    /// 4 vertices per cell (see the shared index buffer), heights and normals from the grid, tile data from `g`.
+    fn block_verts(m: &Mcl, j: usize, g: &BlockGround, layer_of: &[u16]) -> (Vec<TVert>, f32, f32) {
         let (x0, z0) = ((j / 8) * 32, (j % 8) * 32);
         let hg = |x: i64, z: i64| m.hget(x.clamp(0, 256) as usize, z.clamp(0, 256) as usize);
-        let mut v = Vec::with_capacity(33 * 33);
         let (mut lo, mut hi) = (f32::MAX, f32::MIN);
+        let mut pn: Vec<([f32; 3], [f32; 3])> = Vec::with_capacity(33 * 33);
         for i in 0..=32usize {
             for k in 0..=32usize {
                 let (x, z) = ((x0 + i) as i64, (z0 + k) as i64);
@@ -608,10 +692,63 @@ impl Renderer3D {
                 let (dx, dz) = (hg(x + 1, z) - hg(x - 1, z), hg(x, z + 1) - hg(x, z - 1));
                 let n = [-dx, 2.0 * CELL, -dz];
                 let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
-                v.push(Vert { pos: [x as f32 * CELL, h, z as f32 * CELL], nrm: [n[0] / l, n[1] / l, n[2] / l], uv: [i as f32 / 32.0, k as f32 / 32.0] });
+                pn.push(([x as f32 * CELL, h, z as f32 * CELL], [n[0] / l, n[1] / l, n[2] / l]));
+            }
+        }
+        let mut v = Vec::with_capacity(32 * 32 * 4);
+        for i in 0..32usize {
+            for k in 0..32usize {
+                let cell = &g.cells[i * 32 + k];
+                let lay_of = |t: u16| layer_of.get(t as usize).copied().filter(|l| *l != NO_TEX);
+                let (l1, l2) = (lay_of(cell.t1), lay_of(cell.t2));
+                let lay = match (l1, l2) {
+                    (_, None) => [NO_TEX, NO_TEX],
+                    (Some(a), Some(b)) => [a as u16, b as u16],
+                    (None, Some(b)) => [b as u16, b as u16],
+                };
+                for c in 0..4usize {
+                    let (dx, dz) = (c / 2, c % 2);
+                    let (p, n) = pn[(i + dx) * 33 + k + dz];
+                    v.push(TVert {
+                        pos: p,
+                        nrm: n,
+                        uv: [(i + dx) as f32 / 32.0, (k + dz) as f32 / 32.0],
+                        uv1: cell.uv1[c],
+                        uv2: cell.uv2[c],
+                        alpha: if l1.is_some() { cell.a[c] as f32 / 255.0 } else { 1.0 },
+                        lay,
+                    });
+                }
             }
         }
         (v, lo, hi)
+    }
+
+    fn ground_bind_group(device: &wgpu::Device, queue: &wgpu::Queue, bgl: &wgpu::BindGroupLayout, g: &GroundTextures) -> wgpu::BindGroup {
+        let n = g.layers.len().max(1) as u32;
+        let mips = g.mips() as u32;
+        let tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("ground"),
+            size: wgpu::Extent3d { width: g.size as u32, height: g.size as u32, depth_or_array_layers: n },
+            mip_level_count: mips,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: COLOR_FMT,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        for l in 0..mips as usize {
+            let s = (g.size >> l).max(1) as u32;
+            let data: Vec<u8> = g.layers.iter().flat_map(|m| m[l].iter().copied()).collect();
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo { texture: &tex, mip_level: l as u32, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+                &data,
+                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(s * 4), rows_per_image: Some(s) },
+                wgpu::Extent3d { width: s, height: s, depth_or_array_layers: g.layers.len() as u32 },
+            );
+        }
+        let view = tex.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() });
+        device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: bgl, entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) }] })
     }
 
     fn height_hash(m: &Mcl, j: usize) -> u64 {
@@ -682,20 +819,46 @@ impl Renderer3D {
             return;
         }
         self.last_ver = ver;
+        // tile textures: rebuilt only when a DDS blob changed
+        let mut th: u64 = m.textures.len() as u64;
+        for t in &m.textures {
+            th = th.rotate_left(13) ^ hash_bytes(t);
+        }
+        let tex_changed = th != self.ground_tex_hash || self.ground_blocks.is_empty();
+        if tex_changed {
+            let t0 = Instant::now();
+            let g = GroundTextures::build(m);
+            self.ground_bind = Self::ground_bind_group(&self.device, &self.queue, &self.ground_bgl, &g);
+            self.ground_layer_of = g.layer_of.clone();
+            self.ground_tex_hash = th;
+            self.stats.ground_ms = t0.elapsed().as_secs_f32() * 1000.0;
+        }
+        if self.ground_blocks.len() != BLOCKS {
+            self.ground_blocks = (0..BLOCKS).map(|j| ground::block_ground(m, j)).collect();
+            self.ground_diag = GroundDiag::of(&self.ground_blocks);
+        }
         if self.blocks.is_empty() {
             for j in 0..BLOCKS {
-                let (v, lo, hi) = Self::block_verts(m, j);
+                let (v, lo, hi) = Self::block_verts(m, j, &self.ground_blocks[j], &self.ground_layer_of);
                 let vb = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: bytemuck::cast_slice(&v), usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST });
                 let tex = make_texture(&self.device, &self.queue, 256, 256, &vec![128u8; 256 * 256 * 4]);
                 let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &self.tex_bgl, entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&tex.create_view(&Default::default())) }] });
-                self.blocks.push(BlockGpu { vb, tex, bind, h_hash: Self::height_hash(m, j), c_hash: 0, min_y: lo, max_y: hi });
+                self.blocks.push(BlockGpu { vb, tex, bind, h_hash: Self::height_hash(m, j), c_hash: 0, g_hash: ground::block_key(m, j), min_y: lo, max_y: hi });
             }
             self.heights_dirty = true;
         }
+        let mut ground_changed = false;
         for j in 0..BLOCKS {
             let hh = Self::height_hash(m, j);
-            if hh != self.blocks[j].h_hash {
-                let (v, lo, hi) = Self::block_verts(m, j);
+            let gh = ground::block_key(m, j);
+            let regen = gh != self.blocks[j].g_hash;
+            if regen {
+                self.ground_blocks[j] = ground::block_ground(m, j);
+                self.blocks[j].g_hash = gh;
+                ground_changed = true;
+            }
+            if hh != self.blocks[j].h_hash || regen || tex_changed {
+                let (v, lo, hi) = Self::block_verts(m, j, &self.ground_blocks[j], &self.ground_layer_of);
                 self.queue.write_buffer(&self.blocks[j].vb, 0, bytemuck::cast_slice(&v));
                 self.blocks[j].h_hash = hh;
                 self.blocks[j].min_y = lo;
@@ -713,6 +876,9 @@ impl Renderer3D {
                     write_texture(&self.queue, &self.blocks[j].tex, 0, img.w as u32, img.h as u32, &rgba);
                 }
             }
+        }
+        if ground_changed {
+            self.ground_diag = GroundDiag::of(&self.ground_blocks);
         }
         let ah = hash_u32s(&m.attr);
         if ah != self.attr_hash {
@@ -985,7 +1151,9 @@ impl Renderer3D {
         }
         st.prepare_ms = t0.elapsed().as_secs_f32() * 1000.0;
         st.frame_ms = self.stats.frame_ms;
+        let gm = self.stats.ground_ms;
         self.stats = st;
+        self.stats.ground_ms = gm;
     }
 
     /// Draws one frame into the off-screen target and returns the egui texture to show.
@@ -1011,6 +1179,7 @@ impl Renderer3D {
                 multiview_mask: None,
             });
             pass.set_bind_group(0, &self.bind0, &[]);
+            pass.set_bind_group(2, &self.ground_bind, &[]);
             if !self.blocks.is_empty() {
                 pass.set_pipeline(&self.terrain_pipe);
                 pass.set_index_buffer(self.index_buf.slice(..), wgpu::IndexFormat::Uint16);

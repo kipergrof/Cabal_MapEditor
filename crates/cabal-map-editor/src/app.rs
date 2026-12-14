@@ -32,8 +32,40 @@ pub enum RightTab {
     Models,
 }
 
+/// 3D ground look.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum GroundMode {
+    Textured,
+    ColourMap,
+    Flat,
+}
+
+impl GroundMode {
+    pub const ALL: [GroundMode; 3] = [GroundMode::Textured, GroundMode::ColourMap, GroundMode::Flat];
+    pub fn label(self) -> &'static str {
+        match self {
+            GroundMode::Textured => "textured",
+            GroundMode::ColourMap => "colour map only",
+            GroundMode::Flat => "flat",
+        }
+    }
+    pub fn parse(s: &str) -> Option<GroundMode> {
+        match s.to_ascii_lowercase().as_str() {
+            "textured" | "tex" | "ground" => Some(GroundMode::Textured),
+            "colour" | "color" | "colourmap" | "colour-map" | "colormap" => Some(GroundMode::ColourMap),
+            "flat" => Some(GroundMode::Flat),
+            _ => None,
+        }
+    }
+}
+
 pub struct Layers {
+    /// 3D ground look (textured / colour map only / flat)
+    pub ground: GroundMode,
+    /// 2D map shows the baked colour map
     pub colour: bool,
+    /// 2D map shows the composed ground (tile textures + colour map)
+    pub ground2d: bool,
     pub shade: bool,
     pub blocked: bool,
     pub grid: bool,
@@ -194,7 +226,7 @@ impl App {
             view: View2D { scale: 3.0, origin: vec2(0.0, 0.0), rect: egui::Rect::NOTHING, fit: true, focus: None },
             tab: Tab::Map3D,
             right: RightTab::Entities,
-            layers: Layers { colour: true, shade: false, blocked: true, grid: false, blocks: true, entities: true, npcs: true, warps: true },
+            layers: Layers { ground: GroundMode::Textured, colour: true, ground2d: false, shade: false, blocked: true, grid: false, blocks: true, entities: true, npcs: true, warps: true },
             selected: None,
             hover: None,
             press: None,
@@ -230,6 +262,9 @@ impl App {
         };
         if first_run && !o.test_mode && o.self_test.is_none() && o.file.is_none() {
             app.settings_open(true);
+        }
+        if let Some(g) = o.ground.as_deref().and_then(GroundMode::parse) {
+            app.layers.ground = g;
         }
         let first = match &o.self_test {
             Some((f, _)) => Some(f.clone()),
@@ -864,7 +899,13 @@ impl App {
             ui.separator();
             ui.heading("Layers");
             let l = &mut self.layers;
-            ui.checkbox(&mut l.colour, "Colour map");
+            egui::ComboBox::from_label("3D ground").selected_text(l.ground.label()).show_ui(ui, |ui| {
+                for m in GroundMode::ALL {
+                    ui.selectable_value(&mut l.ground, m, m.label());
+                }
+            });
+            ui.checkbox(&mut l.colour, "Colour map (2D)");
+            ui.checkbox(&mut l.ground2d, "Ground textures (2D, slower)");
             ui.checkbox(&mut l.shade, "Height shading");
             ui.checkbox(&mut l.blocked, "Blocked / attribute overlay");
             ui.checkbox(&mut l.grid, "Cell grid (G)");
@@ -1306,8 +1347,12 @@ impl eframe::App for App {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
         }
+        let want_ground = self.layers.ground2d && self.tab == Tab::Map2D;
         if let Some(d) = self.doc.as_mut() {
             d.refresh(&ctx);
+            if want_ground && d.refresh_ground2d(&ctx, 6) {
+                ctx.request_repaint();
+            }
         }
         self.set_title(&ctx);
         self.hotkeys(&ctx);

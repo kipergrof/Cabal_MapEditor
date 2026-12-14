@@ -3,6 +3,7 @@
 use crate::dxt::{self, Image};
 use crate::edit::Rect;
 use crate::font;
+use crate::ground::{self, Combine, Ground};
 use crate::mcl::*;
 use crate::{Error, Result};
 
@@ -14,11 +15,14 @@ pub struct ViewOptions {
     pub entities: bool,
     pub npcs: bool,
     pub warps: bool,
+    /// Compose the real ground (tile textures + colour map) instead of the bare colour map.
+    pub ground: bool,
+    pub combine: Combine,
 }
 
 impl Default for ViewOptions {
     fn default() -> Self {
-        ViewOptions { size: 768, blocked: false, grid: false, entities: false, npcs: false, warps: false }
+        ViewOptions { size: 768, blocked: false, grid: false, entities: false, npcs: false, warps: false, ground: false, combine: Combine::AddSigned }
     }
 }
 
@@ -136,6 +140,7 @@ pub fn render_view(mcl: &Mcl, rect: Rect, o: &ViewOptions) -> Result<View> {
     let (ppc, w, h) = canvas_size(rect, o.size)?;
     let mut cv = Canvas { w, h, px: vec![0; w * h * 3] };
     let mut cache: Vec<Option<Option<Image>>> = vec![None; BLOCKS];
+    let ground = o.ground.then(|| Ground::build(mcl));
     let src_per_px = 8.0 / ppc; // source colour-map pixels per output pixel
     let sub: &[f32] = if src_per_px > 1.5 { &[0.25, 0.75] } else { &[0.5] };
     for oy in 0..h {
@@ -147,7 +152,15 @@ pub fn render_view(mcl: &Mcl, rect: Rect, o: &ViewOptions) -> Result<View> {
                     let my = (rect.z0 as f32 * 8.0 + (oy as f32 + sy) * src_per_px).clamp(0.0, 2047.0) as usize;
                     let j = mx / 256 * 8 + my / 256;
                     let img = cache[j].get_or_insert_with(|| dxt::decode_dxt1(&mcl.color_maps[j]).ok());
-                    let c = img.as_ref().map_or([60, 60, 60], |i| i.get(mx % 256, my % 256));
+                    let mut c = img.as_ref().map_or([60, 60, 60], |i| i.get(mx % 256, my % 256));
+                    if let Some(g) = &ground {
+                        let (cx, cz) = (rect.x0 as f32 + (ox as f32 + sx) / ppc, rect.z0 as f32 + (oy as f32 + sy) / ppc);
+                        if let Some(t) = g.colour_at(cx, cz, ppc) {
+                            let m = [c[0] as f32 / 255.0, c[1] as f32 / 255.0, c[2] as f32 / 255.0];
+                            let r = ground::combine(o.combine, t, m);
+                            c = [(r[0] * 255.0 + 0.5) as u8, (r[1] * 255.0 + 0.5) as u8, (r[2] * 255.0 + 0.5) as u8];
+                        }
+                    }
                     for k in 0..3 {
                         acc[k] += c[k] as u32;
                     }

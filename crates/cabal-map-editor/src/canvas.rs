@@ -142,7 +142,8 @@ impl App {
                 if !r.intersects(rect) {
                     continue;
                 }
-                if let Some(t) = &doc.block_tex[j] {
+                let composed = if self.layers.ground2d { doc.ground_tex[j].as_ref() } else { None };
+                if let Some(t) = composed.or(doc.block_tex[j].as_ref()) {
                     painter.image(t.id(), r, full_uv, Color32::WHITE);
                 }
             }

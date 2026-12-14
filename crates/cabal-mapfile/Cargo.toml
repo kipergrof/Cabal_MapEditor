@@ -3,6 +3,7 @@ name = "cabal-mapfile"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 authors.workspace = true
 description = "Lossless reader/writer for the Serpent map editor .map format (v2/v3) and its .m/.ms/.msr companions"
 

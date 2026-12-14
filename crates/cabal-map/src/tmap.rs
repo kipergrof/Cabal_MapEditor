@@ -1,4 +1,5 @@
 //! Server walk map `worldN-tmap.bin`: 256 tiles of 16x16 cells, one dword per cell (blocked flag = bit 24).
+use crate::edit::Rect;
 use crate::{Error, Result};
 use std::path::Path;
 
@@ -87,12 +88,39 @@ impl Tmap {
         v
     }
 
+    /// Like `diff_blocked`, limited to `rect` (cell rect, inclusive; `None` = whole grid).
+    pub fn diff_blocked_in(&self, attr: &[u32], rect: Option<Rect>) -> Vec<(usize, usize)> {
+        let (x0, z0, x1, z1) = Self::span(rect);
+        let mut v = Vec::new();
+        for cx in x0..=x1 {
+            for cz in z0..=z1 {
+                if self.is_blocked(cx, cz) != (attr[cx * 256 + cz] & 1 != 0) {
+                    v.push((cx, cz));
+                }
+            }
+        }
+        v
+    }
+
+    fn span(rect: Option<Rect>) -> (usize, usize, usize, usize) {
+        match rect {
+            Some(r) => (r.x0.clamp(0, 255) as usize, r.z0.clamp(0, 255) as usize, r.x1.clamp(0, 255) as usize, r.z1.clamp(0, 255) as usize),
+            None => (0, 0, 255, 255),
+        }
+    }
+
     /// Sets/clears only the blocked bit. When the dword matches `(v<<24)|low_byte(v)` it is re-derived, so the low byte
     /// stays consistent; otherwise just bit 0x01000000 flips. All other bits are kept. Returns dwords written.
     pub fn sync_from_attr(&mut self, attr: &[u32]) -> usize {
+        self.sync_from_attr_in(attr, None)
+    }
+
+    /// `sync_from_attr` restricted to `rect` (cell rect, inclusive; `None` = whole grid): cells outside keep the base value.
+    pub fn sync_from_attr_in(&mut self, attr: &[u32], rect: Option<Rect>) -> usize {
+        let (x0, z0, x1, z1) = Self::span(rect);
         let mut n = 0;
-        for cx in 0..256 {
-            for cz in 0..256 {
+        for cx in x0..=x1 {
+            for cz in z0..=z1 {
                 let want = attr[cx * 256 + cz] & 1 != 0;
                 let d = self.dword(cx, cz);
                 if (d & BLOCKED != 0) == want {

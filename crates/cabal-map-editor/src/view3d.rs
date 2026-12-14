@@ -699,7 +699,7 @@ impl App {
             ],
             eye: { let e = self.cam.eye(); [e[0], e[1], e[2], 1.0] },
             light: { let l = norm([0.45, 0.85, 0.3]); [l[0], l[1], l[2], 0.0] },
-            flags: [self.layers.grid as i32 as f32, self.layers.blocked as i32 as f32, self.layers.colour as i32 as f32, 0.0],
+            flags: [self.layers.grid as i32 as f32, self.layers.blocked as i32 as f32, self.layers.ground as i32 as f32, 0.0],
             ring,
             rect_a,
             rect_b,

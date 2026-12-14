@@ -173,6 +173,16 @@ fn finite3(v: &[f32], what: &str) -> Result<()> {
     }
 }
 
+/// One item of `Editor::add_entities`.
+#[derive(Clone, Debug)]
+pub struct NewEntity {
+    pub model: String,
+    pub pos: [f32; 3],
+    pub rot: [f32; 4],
+    pub scale: [f32; 3],
+    pub bounds: Option<([f32; 3], [f32; 3])>,
+}
+
 #[derive(Clone)]
 pub struct Editor {
     pub mcl: Mcl,
@@ -246,25 +256,26 @@ impl Editor {
         self.set_attr_bit(rect, ATTR_BLOCKED, blocked)
     }
 
-    /// Sets/clears `bit` (0x01 blocked, 0x02 no-battle, 0x04 town, 0x08 low attack, 0x10 high attack) on every cell of `rect`.
-    pub fn set_attr_bit(&mut self, rect: Rect, bit: u32, on: bool) -> Result<Report> {
+    /// Sets/clears every bit of `mask` (0x01 blocked, 0x02 no-battle, 0x04 town, 0x08 low attack, 0x10 high attack; a single
+    /// bit or several at once, 0x01..0xFF) on every cell of `rect`.
+    pub fn set_attr_bit(&mut self, rect: Rect, mask: u32, on: bool) -> Result<Report> {
         rect.check()?;
-        if bit == 0 || !bit.is_power_of_two() || bit > 0x80 {
-            return Err(Error::new(format!("attribute bit 0x{:x} must be a single bit 0x01..0x80", bit)));
+        if mask == 0 || mask > 0xFF {
+            return Err(Error::new(format!("attribute mask 0x{:x} must be within 0x01..0xFF", mask)));
         }
         self.begin();
         let mut n = 0;
         for cx in rect.x0..=rect.x1 {
             for cz in rect.z0..=rect.z1 {
                 let a = &mut self.mcl.attr[cx as usize * A_DIM + cz as usize];
-                let nv = if on { *a | bit } else { *a & !bit };
+                let nv = if on { *a | mask } else { *a & !mask };
                 if nv != *a {
                     *a = nv;
                     n += 1;
                 }
             }
         }
-        report(n, format!("attr bit 0x{:02x} {} on {} of {} cells in {},{},{},{}", bit, if on { "set" } else { "cleared" }, n, rect.width() * rect.height(), rect.x0, rect.z0, rect.x1, rect.z1))
+        report(n, format!("attr mask 0x{:02x} {} on {} of {} cells in {},{},{},{}", mask, if on { "set" } else { "cleared" }, n, rect.width() * rect.height(), rect.x0, rect.z0, rect.x1, rect.z1))
     }
 
     // ---- heights ----------------------------------------------------------------------------------------------
@@ -517,12 +528,14 @@ impl Editor {
         }).map(|i| i as i32)
     }
 
-    /// Reads the model bounding box from the `.EBM` header (offset 10: vMin 3f, vMax 3f).
+    /// Reads the model bounding box from the `.EBM` header (offset 10: vMin 3f, vMax 3f). Table names are relative to
+    /// `<Data>\Object\` (e.g. `Object\boss\x.EBM` is `<Data>\Object\Object\boss\x.EBM`); the name is returned as it must be stored:
+    /// as given, or with one `Object\` folder prefix when only that spelling exists on disk.
     fn ebm_bounds(&self, name: &str) -> Option<(String, [f32; 3], [f32; 3])> {
-        let dir = self.data_dir.as_ref()?;
-        for cand in [name.to_string(), format!("Object\\{}", name)] {
-            let p = dir.join(cand.replace('\\', "/"));
-            if let Ok(b) = std::fs::read(&p) {
+        let dir = self.data_dir.as_ref()?.join("Object");
+        let given = name.replace('/', "\\");
+        for cand in [given.clone(), format!("Object\\{}", given)] {
+            if let Ok(b) = std::fs::read(dir.join(cand.replace('\\', "/"))) {
                 if b.len() >= 34 {
                     let f = |i: usize| f32_at(&b, 10 + 4 * i);
                     return Some((cand, [f(0), f(1), f(2)], [f(3), f(4), f(5)]));
@@ -534,35 +547,196 @@ impl Editor {
 
     /// Adds a placed model; the stuff (model) table entry is created when the model is new (bounds from the `.EBM` or `bounds`).
     pub fn add_entity(&mut self, model: &str, pos: [f32; 3], rot: [f32; 4], scale: [f32; 3], bounds: Option<([f32; 3], [f32; 3])>) -> Result<Report> {
+        self.check_new_entity(pos, &rot, &scale)?;
+        let new_stuff = self.new_stuff_for(model, bounds)?;
+        self.begin();
+        let (stuff, is_new) = self.push_entity(model, new_stuff, pos, rot, scale);
+        report(1, format!("entity {} added: {} (stuff {}{}) at ({:.1},{:.1},{:.1}); {} entities", self.mcl.entities.len() - 1, self.mcl.stuff_name(stuff), stuff, if is_new { ", new table entry" } else { "" }, pos[0], pos[1], pos[2], self.mcl.entities.len()))
+    }
+
+    fn check_new_entity(&self, pos: [f32; 3], rot: &[f32; 4], scale: &[f32; 3]) -> Result<()> {
         Self::check_pos(pos)?;
-        finite3(&rot, "rotation")?;
-        finite3(&scale, "scale")?;
+        finite3(rot, "rotation")?;
+        finite3(scale, "scale")?;
         if scale.iter().any(|s| *s <= 0.0) {
             return Err(Error::new("scale components must be > 0"));
         }
-        let existing = self.find_stuff(model);
-        let new_stuff = if existing.is_none() {
-            let (name, vmin, vmax) = match (bounds, self.ebm_bounds(model)) {
-                (Some((a, b)), Some((n, _, _))) => (n, a, b),
-                (Some((a, b)), None) => (model.to_string(), a, b),
-                (None, Some(x)) => x,
-                (None, None) => return Err(Error::new(format!("model '{}' is not in the stuff table and its .EBM was not found (set data dir or pass bounds)", model))),
-            };
-            Some(Stuff { name: encode_cp949(&name), vmin, vmax })
-        } else {
-            None
+        Ok(())
+    }
+
+    /// `Some(stuff)` when `model` is not in the table yet.
+    fn new_stuff_for(&self, model: &str, bounds: Option<([f32; 3], [f32; 3])>) -> Result<Option<Stuff>> {
+        if self.find_stuff(model).is_some() {
+            return Ok(None);
+        }
+        let (name, vmin, vmax) = match (bounds, self.ebm_bounds(model)) {
+            (Some((a, b)), Some((n, _, _))) => (n, a, b),
+            (Some((a, b)), None) => (model.replace('/', "\\"), a, b),
+            (None, Some(x)) => x,
+            (None, None) => return Err(Error::new(format!("model '{}' is not in the stuff table and its .EBM was not found (set data dir or pass bounds)", model))),
         };
-        self.begin();
+        Ok(Some(Stuff { name: encode_cp949(&name), vmin, vmax }))
+    }
+
+    /// Appends the record (after validation); returns (stuff index, table entry created).
+    fn push_entity(&mut self, model: &str, new_stuff: Option<Stuff>, pos: [f32; 3], rot: [f32; 4], scale: [f32; 3]) -> (i32, bool) {
+        let is_new = new_stuff.is_some();
         let stuff = match new_stuff {
             Some(s) => {
                 self.mcl.stuffs.push(s);
                 self.mcl.stuffs.len() as i32 - 1
             }
-            None => existing.unwrap(),
+            None => self.find_stuff(model).unwrap(),
         };
         let flag = if self.mcl.header.version >= V_ENTITY_EX { Some(0) } else { None };
         self.mcl.entities.push(Placed { pos, rot, scale, stuff, flag });
-        report(1, format!("entity {} added: {} (stuff {}{}) at ({:.1},{:.1},{:.1}); {} entities", self.mcl.entities.len() - 1, self.mcl.stuff_name(stuff), stuff, if existing.is_none() { ", new table entry" } else { "" }, pos[0], pos[1], pos[2], self.mcl.entities.len()))
+        (stuff, is_new)
+    }
+
+    /// Adds many models as ONE undo step; all-or-nothing (nothing changes when any item is invalid).
+    pub fn add_entities(&mut self, items: &[NewEntity]) -> Result<Report> {
+        let backup = self.mcl.clone();
+        let was_stroke = self.in_stroke;
+        self.begin();
+        let mut created = 0;
+        for (i, it) in items.iter().enumerate() {
+            let r = self.check_new_entity(it.pos, &it.rot, &it.scale).and_then(|_| self.new_stuff_for(&it.model, it.bounds));
+            match r {
+                Ok(ns) => created += self.push_entity(&it.model, ns, it.pos, it.rot, it.scale).1 as usize,
+                Err(e) => {
+                    self.mcl = backup;
+                    if !was_stroke {
+                        self.undo_stack.pop();
+                    }
+                    return Err(Error::new(format!("item {}: {}", i, e)));
+                }
+            }
+        }
+        report(items.len(), format!("{} entities added ({} new model table entries); {} entities", items.len(), created, self.mcl.entities.len()))
+    }
+
+    /// Empties object sections. `what`: entities, npcs, stepables, warps, mobs, sounds (sound map, ambience map and sets).
+    pub fn clear(&mut self, what: &[&str]) -> Result<Report> {
+        for w in what {
+            if !["entities", "npcs", "stepables", "warps", "mobs", "sounds"].contains(w) {
+                return Err(Error::new(format!("unknown section '{}' (entities|npcs|stepables|warps|mobs|sounds)", w)));
+            }
+        }
+        self.begin();
+        let mut n = 0;
+        for w in what {
+            n += match *w {
+                "entities" => std::mem::take(&mut self.mcl.entities).len(),
+                "npcs" => std::mem::take(&mut self.mcl.npcs).len(),
+                "stepables" => std::mem::take(&mut self.mcl.stepables).len(),
+                "warps" => std::mem::take(&mut self.mcl.warps).len(),
+                "mobs" => std::mem::take(&mut self.mcl.mobs).len(),
+                _ => {
+                    let c = self.mcl.sound_map.iter().chain(self.mcl.ambience_map.iter()).filter(|b| **b != 0).count() + self.mcl.ambience_sets.len();
+                    self.mcl.sound_map.iter_mut().for_each(|b| *b = 0);
+                    self.mcl.ambience_map.iter_mut().for_each(|b| *b = 0);
+                    self.mcl.ambience_sets.clear();
+                    c
+                }
+            };
+        }
+        report(n, format!("cleared {}: {} records/cells removed", what.join(","), n))
+    }
+
+    /// Drops model table entries that no entity, NPC or stepable uses and renumbers the references.
+    pub fn prune_models(&mut self) -> Result<Report> {
+        let total = self.mcl.stuffs.len();
+        let mut used = vec![false; total];
+        for s in self.mcl.entities.iter().map(|e| e.stuff).chain(self.mcl.stepables.iter().map(|e| e.stuff)).chain(self.mcl.npcs.iter().map(|e| e.stuff)) {
+            if s >= 0 && (s as usize) < total {
+                used[s as usize] = true;
+            }
+        }
+        let mut remap = vec![-1i32; total];
+        let mut next = 0;
+        for (i, u) in used.iter().enumerate() {
+            if *u {
+                remap[i] = next;
+                next += 1;
+            }
+        }
+        self.begin();
+        let old = std::mem::take(&mut self.mcl.stuffs);
+        self.mcl.stuffs = old.into_iter().zip(used.iter()).filter(|(_, u)| **u).map(|(s, _)| s).collect();
+        let fix = |s: &mut i32| {
+            if *s >= 0 && (*s as usize) < total {
+                *s = remap[*s as usize];
+            }
+        };
+        self.mcl.entities.iter_mut().for_each(|e| fix(&mut e.stuff));
+        self.mcl.stepables.iter_mut().for_each(|e| fix(&mut e.stuff));
+        self.mcl.npcs.iter_mut().for_each(|e| fix(&mut e.stuff));
+        report(total - next as usize, format!("{} unused model table entries removed, {} left", total - next as usize, next))
+    }
+
+    /// Bulk terrain write. `heights`: vertices of the rect (x0..=x1+1, z0..=z1+1), x-major (index = (x - x0) * (z1 - z0 + 2) + (z - z0)).
+    /// `attr`: full attribute dword of every cell of the rect, x-major (index = (x - x0) * height + (z - z0)). Either may be omitted.
+    pub fn set_grid(&mut self, rect: Rect, heights: Option<&[f32]>, attr: Option<&[u32]>) -> Result<Report> {
+        rect.check()?;
+        let (w, h) = (rect.width(), rect.height());
+        if let Some(hs) = heights {
+            if hs.len() != (w + 1) * (h + 1) {
+                return Err(Error::new(format!("heights needs {} values ((w+1)*(h+1)), got {}", (w + 1) * (h + 1), hs.len())));
+            }
+            finite3(hs, "heights")?;
+        }
+        if let Some(a) = attr {
+            if a.len() != w * h {
+                return Err(Error::new(format!("attr needs {} values (w*h), got {}", w * h, a.len())));
+            }
+        }
+        self.begin();
+        let mut msg = String::new();
+        if let Some(hs) = heights {
+            let (vx0, vz0) = (rect.x0 as usize, rect.z0 as usize);
+            let stride = h + 1;
+            let r = self.apply_heights(rect, |x, z, _| hs[(x - vx0) * stride + (z - vz0)], "grid heights".into())?;
+            msg += &r.summary;
+        }
+        if let Some(a) = attr {
+            let mut n = 0;
+            for cx in 0..w {
+                for cz in 0..h {
+                    let i = (rect.x0 as usize + cx) * A_DIM + rect.z0 as usize + cz;
+                    if self.mcl.attr[i] != a[cx * h + cz] {
+                        self.mcl.attr[i] = a[cx * h + cz];
+                        n += 1;
+                    }
+                }
+            }
+            if !msg.is_empty() {
+                msg += "; ";
+            }
+            msg += &format!("grid attr: {} cells changed", n);
+        }
+        report(1, msg)
+    }
+
+    /// Blends an RGBA image (8 px per cell, row = Z, column = X, `(w*8) x (h*8)` pixels) into the colour map; `opacity` scales the alpha channel.
+    pub fn paint_image(&mut self, rect: Rect, rgba: &[u8], opacity: f32) -> Result<Report> {
+        rect.check()?;
+        if !(0.0..=1.0).contains(&opacity) {
+            return Err(Error::new("opacity must be 0..1"));
+        }
+        let (pw, ph) = (rect.width() * 8, rect.height() * 8);
+        if rgba.len() != pw * ph * 4 {
+            return Err(Error::new(format!("rgba needs {} bytes ({}x{} px x 4), got {}", pw * ph * 4, pw, ph, rgba.len())));
+        }
+        let mut img = self.read_colormap(rect)?;
+        for (p, s) in img.rgb.chunks_exact_mut(3).zip(rgba.chunks_exact(4)) {
+            let a = s[3] as f32 / 255.0 * opacity;
+            for k in 0..3 {
+                p[k] = (p[k] as f32 * (1.0 - a) + s[k] as f32 * a).round() as u8;
+            }
+        }
+        self.begin();
+        let blocks = self.write_colormap(rect, &img)?;
+        report(blocks, format!("colour image painted over {} cells ({} blocks re-encoded locally)", rect.width() * rect.height(), blocks))
     }
 
     // ---- textures ---------------------------------------------------------------------------------------------

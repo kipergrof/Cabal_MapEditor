@@ -1,7 +1,5 @@
 mod common;
 use cabal_map::dxt::{self, Image};
-use cabal_map::mcl::Mcl;
-use cabal_map::tmap::Tmap;
 
 #[test]
 fn dxt_flat_and_gradient_blocks() {

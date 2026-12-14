@@ -16,7 +16,8 @@ mod xform;
 use eframe::egui;
 use std::path::PathBuf;
 
-/// `--shot name,cellX,cellZ[,dist[,pitch_deg[,yaw_deg]]]`: a 3D screenshot of an area during the self-test.
+/// `--shot name,cellX,cellZ[,dist[,pitch_deg[,yaw_deg[,lift]]]]`: a 3D screenshot of an area during the self-test.
+/// `lift` raises the orbit target above the ground (world units) for eye-level views; `--shot-clean` hides the blocked overlay.
 #[derive(Clone)]
 pub struct Shot {
     pub name: String,
@@ -24,11 +25,15 @@ pub struct Shot {
     pub dist: f32,
     pub pitch_deg: f32,
     pub yaw_deg: f32,
+    pub lift: f32,
+    pub clean: bool,
 }
 
 pub struct Opts {
     pub shots: Vec<Shot>,
     pub bench: bool,
+    /// start with this 3D ground look (textured | colour | flat)
+    pub ground: Option<String>,
     pub align: Option<PathBuf>,
     pub file: Option<PathBuf>,
     pub port: u16,
@@ -40,12 +45,13 @@ pub struct Opts {
     pub self_test: Option<(PathBuf, PathBuf)>,
 }
 
-const USAGE: &str = "cabal-map-editor [file.mcl] [--port N] [--workspace DIR] [--data-dir DIR] [--no-control] [--no-ai-edits]\n  cabal-map-editor --self-test <file.mcl> --out <dir>\n  (--test-mode: off-screen window, accepts the `shutdown` control request)";
+const USAGE: &str = "cabal-map-editor [file.mcl] [--port N] [--workspace DIR] [--data-dir DIR] [--no-control] [--no-ai-edits] [--ground textured|colour|flat]\n  cabal-map-editor --self-test <file.mcl> --out <dir>\n  (--test-mode: off-screen window, accepts the `shutdown` control request)";
 
 fn parse_args() -> Result<Opts, String> {
     let raw: Vec<String> = std::env::args().skip(1).collect();
-    let mut o = Opts { shots: Vec::new(), bench: false, align: None, file: None, port: cabal_map_tools::endpoint::DEFAULT_PORT, no_control: false, test_mode: false, no_ai_edits: false, workspace: None, data_dir: None, self_test: None };
+    let mut o = Opts { shots: Vec::new(), bench: false, ground: None, align: None, file: None, port: cabal_map_tools::endpoint::DEFAULT_PORT, no_control: false, test_mode: false, no_ai_edits: false, workspace: None, data_dir: None, self_test: None };
     let (mut st, mut out) = (None, None);
+    let mut clean = false;
     let mut i = 0;
     while i < raw.len() {
         let a = raw[i].as_str();
@@ -61,15 +67,17 @@ fn parse_args() -> Result<Opts, String> {
             "--no-ai-edits" => o.no_ai_edits = true,
             "--test-mode" => o.test_mode = true,
             "--bench" => o.bench = true,
+            "--ground" => o.ground = Some(val(&mut i)?),
             "--shot" => {
                 let v = val(&mut i)?;
                 let p: Vec<&str> = v.split(',').collect();
                 let f = |k: usize, d: f32| p.get(k).and_then(|x| x.trim().parse::<f32>().ok()).unwrap_or(d);
                 if p.len() < 3 {
-                    return Err("--shot name,cellX,cellZ[,dist[,pitch[,yaw]]]".into());
+                    return Err("--shot name,cellX,cellZ[,dist[,pitch[,yaw[,lift]]]]".into());
                 }
-                o.shots.push(Shot { name: p[0].to_string(), cell: (f(1, 128.0), f(2, 128.0)), dist: f(3, 3500.0), pitch_deg: f(4, -45.0), yaw_deg: f(5, 0.0) });
+                o.shots.push(Shot { name: p[0].to_string(), cell: (f(1, 128.0), f(2, 128.0)), dist: f(3, 3500.0), pitch_deg: f(4, -45.0), yaw_deg: f(5, 0.0), lift: f(6, 0.0), clean: false });
             }
+            "--shot-clean" => clean = true,
             "--align-report" => {
                 o.align = Some(PathBuf::from(val(&mut i)?));
             }
@@ -80,6 +88,9 @@ fn parse_args() -> Result<Opts, String> {
             _ => return Err(format!("unknown option {}\n{}", a, USAGE)),
         }
         i += 1;
+    }
+    for sh in o.shots.iter_mut() {
+        sh.clean = clean;
     }
     if let Some(s) = st {
         o.self_test = Some((s, out.ok_or("--self-test needs --out <dir>")?));
