@@ -9,6 +9,8 @@ mod clipboard;
 mod canvas;
 mod control;
 mod doc;
+mod env_gpu;
+mod env_ui;
 mod export;
 mod new_map_ui;
 mod selection;
@@ -50,6 +52,8 @@ pub struct Opts {
     pub bench: bool,
     /// start with this 3D ground look (textured | colour | flat)
     pub ground: Option<String>,
+    /// start with this lighting mode (editor | game)
+    pub lighting: Option<String>,
     pub align: Option<PathBuf>,
     pub file: Option<PathBuf>,
     pub port: u16,
@@ -66,11 +70,11 @@ pub struct Opts {
     pub browser_test: Option<browser_test::Args>,
 }
 
-const USAGE: &str = "cabal-map-editor [file.mcl] [--port N] [--workspace DIR] [--data-dir DIR] [--server-data DIR] [--world N] [--no-control] [--no-ai-edits] [--ground textured|colour|flat]\n  cabal-map-editor --self-test <file.mcl> --out <dir> [--problems-shot]\n  cabal-map-editor --browser-test <Data dir> --out <dir> [--map <file.mcl>] [--bt-cols N] [--bt-rows N] [--bt-tag name] [--bt-bench N] [--bt-filter text]\n  (--test-mode: off-screen window, accepts the `shutdown` control request)";
+const USAGE: &str = "cabal-map-editor [file.mcl] [--port N] [--workspace DIR] [--data-dir DIR] [--server-data DIR] [--world N] [--no-control] [--no-ai-edits] [--ground textured|colour|flat] [--lighting editor|game]\n  cabal-map-editor --self-test <file.mcl> --out <dir> [--problems-shot]\n  cabal-map-editor --browser-test <Data dir> --out <dir> [--map <file.mcl>] [--bt-cols N] [--bt-rows N] [--bt-tag name] [--bt-bench N] [--bt-filter text]\n  (--test-mode: off-screen window, accepts the `shutdown` control request)";
 
 fn parse_args() -> Result<Opts, String> {
     let raw: Vec<String> = std::env::args().skip(1).collect();
-    let mut o = Opts { shots: Vec::new(), bench: false, ground: None, align: None, file: None, port: cabal_map_tools::endpoint::DEFAULT_PORT, no_control: false, test_mode: false, no_ai_edits: false, workspace: None, data_dir: None, server_data: None, world: None, self_test: None, problems_shot: false, browser_test: None };
+    let mut o = Opts { shots: Vec::new(), bench: false, ground: None, lighting: None, align: None, file: None, port: cabal_map_tools::endpoint::DEFAULT_PORT, no_control: false, test_mode: false, no_ai_edits: false, workspace: None, data_dir: None, server_data: None, world: None, self_test: None, problems_shot: false, browser_test: None };
     let (mut bt_data, mut bt_kv) = (None, Vec::<(String, String)>::new());
     let (mut st, mut out) = (None, None);
     let mut clean = false;
@@ -94,6 +98,7 @@ fn parse_args() -> Result<Opts, String> {
             "--bench" => o.bench = true,
             "--ground" => o.ground = Some(val(&mut i)?),
             "--problems-shot" => o.problems_shot = true,
+            "--lighting" => o.lighting = Some(val(&mut i)?),
             "--shot" => {
                 let v = val(&mut i)?;
                 let p: Vec<&str> = v.split(',').collect();

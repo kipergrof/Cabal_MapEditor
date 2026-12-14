@@ -16,7 +16,7 @@ A 3D map editor for CABAL Online. It opens the game's `.mcl` map files, shows th
 
 ### Not supported
 
-- Animation and skinning (models are drawn in bind pose), water reflection/bump/texture (water is a flat translucent tinted surface, see below), particles/effects, glass, flocks, lightmap stage and fog. Such objects are hidden or drawn as plain boxes (a layer toggle).
+- Animation and skinning (models are drawn in bind pose), water reflection/bump/texture (water is a flat translucent tinted surface, see below), particles/effects, glass, flocks, lightmap stage. Such objects are hidden or drawn as plain boxes (a layer toggle).
 - Shadows are not drawn in the viewport; they can be baked into the colour maps (see "Baking shadows"). The baker is verified against original lightmaps, not in the game.
 - Importing `.map` files (export only).
 - Anything that is not Windows x64 has not been built or tested.
@@ -95,6 +95,10 @@ An entity's Y is stored relative to the terrain (the game adds the terrain heigh
 ### Water
 
 Sea tiles (`.ewt` objects) are drawn as one translucent surface at the map's `ReflectLevel`, tinted with the map's water colour and gently animated (Layers > Water, default on; the 2D map tints the cells below the surface). The left panel edits level, colour, operation, bump and speed with undo; MCP: `map_set_water`, water line in `map_info`, `overlays: "water"` in `map_view`, `cabal-map render --overlay water`. Format details: `docs/mcl-format.md`.
+
+### Lighting: sky, fog and light from the map
+
+The left panel's **Lighting** switch selects the viewport look: **Editor (flat, clear)** is the default (fixed dark background, flat light, no fog); **Game (sky, fog, light)** uses the map's own environment: the sky texture `Data\ENV\<map name>.dds` as a sky box (a gradient from the fog colour when the map has none), distance fog with the map's colour and range on terrain, models and water, and the map's sun direction and colours on models (terrain keeps its baked light). The game's fog range is short for a free camera, so "Fog range: Editor" multiplies it (default x4; "Game" = x1). Values the map stores as garbage (the ambient colour is a placeholder on almost every map, some lights are unset) are replaced by defaults and listed in the panel. **Environment (map data)** edits fog colour / range, sun azimuth and elevation, diffuse / ambient colour and the env object names with undo; MCP: `map_get_environment`, `map_set_environment`. The look is a reconstruction from the data, not a verified copy of the game's renderer; `docs/mcl-format.md` ("Environment") lists what is certain. Self-test screenshots take `--lighting editor|game`.
 
 ## Server spawns, NPCs and warps
 
@@ -260,6 +264,7 @@ All tools take an optional `map` (session id from `map_open`, default: the last 
 | `map_set_blocked` | Set/clear attribute bits on a rect: `bit` is a mask (several bits per call), `all_bits` covers all five defined bits |
 | `map_set_height`, `map_flatten`, `map_smooth` | Terrain height edits (mesh vertices follow) |
 | `map_set_water` | Water: `level` (ReflectLevel), `color` (`#AARRGGBB`), `operation`, `bump`, `speed` |
+| `map_get_environment`, `map_set_environment` | Light, fog, env objects: stored values, the effective look (with fallbacks and notes) and the sky texture status; edit fog start/end/colour, light direction/diffuse/specular/ambient, env objects |
 | `map_set_grid` | Bulk write of heights and/or full attribute dwords for a rect |
 | `map_set_face_texture` | Per-face terrain texture (base / detail / both layer) |
 | `map_paint_colormap`, `map_copy_colormap` | Colour map painting and copying (8 px per cell) |
@@ -299,7 +304,7 @@ Terrain: one mesh per 32x32-cell block (four vertices per cell), frustum culled.
 
 ## Self-test
 
-    cabal-map-editor --self-test <mcl> --out <dir> [--shot name,cellX,cellZ[,dist[,pitch[,yaw[,lift]]]]]... [--shot-clean] [--ground textured|colour|flat] [--bench]
+    cabal-map-editor --self-test <mcl> --out <dir> [--shot name,cellX,cellZ[,dist[,pitch[,yaw[,lift]]]]]... [--shot-clean] [--ground textured|colour|flat] [--lighting editor|game] [--bench]
 
 Opens a real window, drives the tool code paths, the control endpoint, saving and reloading, writes screenshots to `<dir>` (`area_<name>.png` for every `--shot`; `lift` raises the orbit target above the ground, in world units, for eye-level views; `--shot-clean` hides the blocked overlay), prints `SELFTEST PASS/FAIL` and exits. `cabal-map-editor --test-mode --browser-test <Data> --out <dir> [--map <mcl>] [--bt-cols 8 --bt-rows 6 --bt-bench N --bt-tag name]` exercises the model browser: index time, a contact sheet of real thumbnails (`sheet_<tag>.png`), cold and cached thumbnail throughput, and with `--map` the ghost, placement, undo and window screenshots. `--align-report <mcl>` prints a statistic of how well the model placement agrees with the blocked cells.
 

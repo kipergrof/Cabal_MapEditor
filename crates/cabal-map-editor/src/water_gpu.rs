@@ -10,6 +10,7 @@ use std::time::Instant;
 const SHADER: &str = r#"
 struct U { view_proj: mat4x4<f32>, eye: vec4<f32>, color: vec4<f32>, anim: vec4<f32> };
 @group(0) @binding(0) var<uniform> u: U;
+@group(0) @binding(1) var<uniform> env: EnvU;
 struct VOut { @builtin(position) pos: vec4<f32>, @location(0) wp: vec3<f32> };
 @vertex fn vs(@location(0) p: vec3<f32>) -> VOut {
   var o: VOut;
@@ -27,7 +28,10 @@ struct VOut { @builtin(position) pos: vec4<f32>, @location(0) wp: vec3<f32> };
   let v = normalize(u.eye.xyz - i.wp);
   let fres = pow(1.0 - clamp(abs(v.y), 0.0, 1.0), 3.0);
   let alpha = clamp(u.color.a + (1.0 - u.color.a) * 0.6 * fres, 0.0, 1.0);
-  return vec4<f32>(clamp(u.color.rgb * shade, vec3<f32>(0.0), vec3<f32>(1.0)), alpha);
+  // game mode: far water melts into the fog
+  let f = env_fog(env, i.wp, u.eye.xyz);
+  let rgb = mix(clamp(u.color.rgb * shade, vec3<f32>(0.0), vec3<f32>(1.0)), env.fog_col.rgb, f);
+  return vec4<f32>(rgb, mix(alpha, 1.0, f));
 }
 "#;
 
@@ -55,20 +59,20 @@ pub struct WaterGpu {
 }
 
 impl WaterGpu {
-    pub fn new(device: &wgpu::Device, color_fmt: wgpu::TextureFormat, depth_fmt: wgpu::TextureFormat) -> WaterGpu {
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("water"), source: wgpu::ShaderSource::Wgsl(SHADER.into()) });
+    pub fn new(device: &wgpu::Device, color_fmt: wgpu::TextureFormat, depth_fmt: wgpu::TextureFormat, env: &wgpu::Buffer) -> WaterGpu {
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("water"), source: wgpu::ShaderSource::Wgsl(format!("{}{}", crate::env_gpu::WGSL, SHADER).into()) });
         let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: None,
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
+            entries: &[0, 1].map(|binding| wgpu::BindGroupLayoutEntry {
+                binding,
                 visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
                 ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
                 count: None,
-            }],
+            }),
         });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&bgl)], immediate_size: 0 });
         let uni = device.create_buffer(&wgpu::BufferDescriptor { label: Some("water uniform"), size: std::mem::size_of::<Uni>() as u64, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
-        let bind = device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &bgl, entries: &[wgpu::BindGroupEntry { binding: 0, resource: uni.as_entire_binding() }] });
+        let bind = device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &bgl, entries: &[wgpu::BindGroupEntry { binding: 0, resource: uni.as_entire_binding() }, wgpu::BindGroupEntry { binding: 1, resource: env.as_entire_binding() }] });
         let attrs = wgpu::vertex_attr_array![0 => Float32x3];
         let pipe = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("water"),

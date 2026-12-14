@@ -86,6 +86,7 @@ struct Globals {
 @group(0) @binding(3) var samp_n: sampler;
 @group(0) @binding(4) var samp_w: sampler;
 @group(0) @binding(5) var samp_g: sampler;
+@group(0) @binding(6) var<uniform> env: EnvU;
 @group(1) @binding(0) var tex: texture_2d<f32>;
 @group(2) @binding(0) var ground: texture_2d_array<f32>;
 
@@ -135,6 +136,11 @@ fn grid_line(cell: vec2<f32>, fw: vec2<f32>, period: f32, width_px: f32) -> f32 
     shade = 1.0;
   }
   var c = base * shade;
+  if (env.to_light.w > 0.5) {
+    // game mode: no light on terrain, the colour map already carries the baked ambient + diffuse * N.L; fog only
+    c = base;
+    c = mix(c, env.fog_col.rgb, env_fog(env, i.wp, g.eye.xyz));
+  }
   let cell = i.wp.xz / 100.0;
   let fw = fwidth(cell);
   let px = max(fwidth(i.wp.x), fwidth(i.wp.z));
@@ -173,7 +179,7 @@ fn grid_line(cell: vec2<f32>, fw: vec2<f32>, period: f32, width_px: f32) -> f32 
   return vec4<f32>(c, 1.0);
 }
 
-struct MOut { @builtin(position) pos: vec4<f32>, @location(0) nrm: vec3<f32>, @location(1) uv: vec2<f32>, @location(2) col: vec4<f32>, @location(3) hl: f32 };
+struct MOut { @builtin(position) pos: vec4<f32>, @location(0) nrm: vec3<f32>, @location(1) uv: vec2<f32>, @location(2) col: vec4<f32>, @location(3) hl: f32, @location(4) wp: vec3<f32> };
 
 @vertex fn vs_model(@location(0) p: vec3<f32>, @location(1) n: vec3<f32>, @location(2) uv: vec2<f32>,
     @location(3) ipos: vec4<f32>, @location(4) iscale: vec4<f32>, @location(5) iquat: vec4<f32>, @location(6) icol: vec4<f32>) -> MOut {
@@ -181,17 +187,26 @@ struct MOut { @builtin(position) pos: vec4<f32>, @location(0) nrm: vec3<f32>, @l
   let w = ipos.xyz + qrot(iquat, p * iscale.xyz);
   o.pos = g.view_proj * vec4<f32>(w, 1.0);
   o.nrm = qrot(iquat, n);
-  o.uv = uv; o.col = icol; o.hl = iscale.w;
+  o.uv = uv; o.col = icol; o.hl = iscale.w; o.wp = w;
   return o;
 }
 
 // two-sided lambert; hl 1 = selected (yellow), 2 = hover (white)
-fn shade(i: MOut, t: vec4<f32>) -> vec3<f32> {
-  let nl = abs(dot(normalize(i.nrm), g.light.xyz));
-  var c = t.rgb * i.col.rgb * (0.42 + 0.7 * nl);
-  if (i.hl > 1.5) { c = mix(c, vec3<f32>(1.0, 1.0, 1.0), 0.35); }
-  else if (i.hl > 0.5) { c = mix(c, vec3<f32>(1.0, 0.85, 0.2), 0.45); }
+fn lit(i: MOut, t: vec4<f32>) -> vec3<f32> {
+  let nl = abs(dot(normalize(i.nrm), select(g.light.xyz, env.to_light.xyz, env.to_light.w > 0.5)));
+  var l = vec3<f32>(0.42 + 0.7 * nl);
+  if (env.to_light.w > 0.5) { l = env.ambient.rgb + env.diffuse.rgb * nl; }
+  return t.rgb * i.col.rgb * l;
+}
+fn hilite(c0: vec3<f32>, hl: f32) -> vec3<f32> {
+  var c = c0;
+  if (hl > 1.5) { c = mix(c, vec3<f32>(1.0, 1.0, 1.0), 0.35); }
+  else if (hl > 0.5) { c = mix(c, vec3<f32>(1.0, 0.85, 0.2), 0.45); }
   return c;
+}
+fn shade_nofog(i: MOut, t: vec4<f32>) -> vec3<f32> { return hilite(lit(i, t), i.hl); }
+fn shade(i: MOut, t: vec4<f32>) -> vec3<f32> {
+  return hilite(mix(lit(i, t), env.fog_col.rgb, env_fog(env, i.wp, g.eye.xyz)), i.hl);
 }
 
 @fragment fn fs_opaque(i: MOut) -> @location(0) vec4<f32> {
@@ -208,7 +223,8 @@ fn shade(i: MOut, t: vec4<f32>) -> vec3<f32> {
 @fragment fn fs_blend(i: MOut) -> @location(0) vec4<f32> {
   let t = textureSample(tex, samp_w, i.uv);
   if (t.a * 255.0 <= 1.5) { discard; }
-  return vec4<f32>(shade(i, t), t.a);
+  // blended / additive: fade out into the fog instead of tinting towards it
+  return vec4<f32>(shade_nofog(i, t), t.a * (1.0 - env_fog(env, i.wp, g.eye.xyz)));
 }
 
 struct LOut { @builtin(position) pos: vec4<f32>, @location(0) col: vec4<f32> };
@@ -286,11 +302,13 @@ pub struct RenderSettings {
     pub models: bool,
     /// wait for the GPU after submit so frame times include it (benchmark only)
     pub bench_wait: bool,
+    /// sky / fog / light of the map ("Lighting" mode)
+    pub env: crate::env_gpu::EnvView,
 }
 
 impl Default for RenderSettings {
     fn default() -> Self {
-        RenderSettings { draw_distance: 14000.0, gpu_budget_mb: 768, max_loads: 4, cull_small: true, show_unsupported: false, models: true, bench_wait: false }
+        RenderSettings { draw_distance: 14000.0, gpu_budget_mb: 768, max_loads: 4, cull_small: true, show_unsupported: false, models: true, bench_wait: false, env: Default::default() }
     }
 }
 
@@ -401,6 +419,7 @@ pub struct Renderer3D {
     pub water: crate::water_gpu::WaterGpu,
     ghost: Option<thumb::GhostGpu>,
     thumb_target: Option<thumb::ThumbTarget>,
+    pub env: crate::env_gpu::EnvGpu,
 }
 
 fn make_texture(device: &wgpu::Device, queue: &wgpu::Queue, w: u32, h: u32, rgba: &[u8]) -> wgpu::Texture {
@@ -445,7 +464,7 @@ impl Renderer3D {
         let water_device = device.clone();
         let info = rs.adapter.get_info();
         let adapter_info = format!("{} ({:?}, {:?})", info.name, info.backend, info.device_type);
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("map3d"), source: wgpu::ShaderSource::Wgsl(SHADER.into()) });
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("map3d"), source: wgpu::ShaderSource::Wgsl(format!("{}{}", crate::env_gpu::WGSL, SHADER).into()) });
         let uni = |b: u32| wgpu::BindGroupLayoutEntry {
             binding: b,
             visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
@@ -459,7 +478,7 @@ impl Renderer3D {
             count: None,
         };
         let samp_entry = |b: u32| wgpu::BindGroupLayoutEntry { binding: b, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), count: None };
-        let bgl0 = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: None, entries: &[uni(0), tex_entry(1), samp_entry(2), samp_entry(3), samp_entry(4), samp_entry(5)] });
+        let bgl0 = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: None, entries: &[uni(0), tex_entry(1), samp_entry(2), samp_entry(3), samp_entry(4), samp_entry(5), uni(6)] });
         let tex_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: None, entries: &[tex_entry(0)] });
         let ground_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: None,
@@ -498,6 +517,7 @@ impl Renderer3D {
         // 256x256 attribute overlay, filled by sync
         let attr_tex = make_texture(&device, &queue, 256, 256, &vec![0u8; 256 * 256 * 4]);
         let attr_view = attr_tex.create_view(&Default::default());
+        let env = crate::env_gpu::EnvGpu::new(&device, &queue, COLOR_FMT, DEPTH_FMT);
         let bind0 = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None,
             layout: &bgl0,
@@ -508,6 +528,7 @@ impl Renderer3D {
                 wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(&sampler_n) },
                 wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::Sampler(&sampler_w) },
                 wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::Sampler(&sampler_g) },
+                wgpu::BindGroupEntry { binding: 6, resource: env.buf.as_entire_binding() },
             ],
         });
         let ground_bind = Self::ground_bind_group(&device, &queue, &ground_bgl, &GroundTextures { size: 4, layer_of: Vec::new(), layers: vec![vec![vec![128u8; 64], vec![128u8; 16], vec![128u8; 4]]] });
@@ -607,7 +628,8 @@ impl Renderer3D {
             preview: Vec::new(),
             preview_hash: 0,
             ent_hash: u64::MAX,
-            water: crate::water_gpu::WaterGpu::new(&water_device, COLOR_FMT, DEPTH_FMT),
+            water: crate::water_gpu::WaterGpu::new(&water_device, COLOR_FMT, DEPTH_FMT, &env.buf),
+            env,
             heights_dirty: false,
             stats: Stats::default(),
             adapter_info,
@@ -615,6 +637,12 @@ impl Renderer3D {
             ghost: None,
             thumb_target: None,
         }
+    }
+
+    /// Feeds the map's environment (light, fog, sky of `stem`) to the game-look pass; `settings.env` selects the mode.
+    pub fn update_env(&mut self, m: &Mcl, ver: u64, stem: &str) {
+        let dd = self.cache.data_dir().map(|p| p.to_path_buf());
+        self.env.update(&self.settings.env, m, ver, dd.as_deref(), stem);
     }
 
     /// Tile2 texture id of a cell in the GPU ground table (`None` = colour-map fallback / not built).
@@ -1188,6 +1216,7 @@ impl Renderer3D {
         self.prepare(f);
         self.queue.write_buffer(&self.globals_buf, 0, bytemuck::bytes_of(&f.globals));
         self.water.prepare(&self.queue, f.globals.view_proj, f.globals.eye);
+        self.env.prepare(f.globals.view_proj, f.globals.eye);
         let mk_lines = |l: &[LineVert]| (!l.is_empty()).then(|| self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: bytemuck::cast_slice(l), usage: wgpu::BufferUsages::VERTEX }));
         let lines = mk_lines(f.lines);
         let top_lines = mk_lines(f.top_lines);
@@ -1197,12 +1226,13 @@ impl Renderer3D {
         {
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("map3d"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: cv, depth_slice: None, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color { r: 0.10, g: 0.12, b: 0.17, a: 1.0 }), store: wgpu::StoreOp::Store } })],
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: cv, depth_slice: None, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(self.env.clear_color()), store: wgpu::StoreOp::Store } })],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment { view: dv, depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }), stencil_ops: None }),
                 timestamp_writes: None,
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
+            self.env.draw_sky(&mut pass);
             pass.set_bind_group(0, &self.bind0, &[]);
             pass.set_bind_group(2, &self.ground_bind, &[]);
             if !self.blocks.is_empty() {

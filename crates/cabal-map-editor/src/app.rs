@@ -282,6 +282,9 @@ impl App {
         if first_run && !o.test_mode && o.self_test.is_none() && o.file.is_none() {
             app.settings_open(true);
         }
+        if let Some(m) = o.lighting.as_deref().and_then(crate::env_gpu::LightMode::parse) {
+            app.rsettings.env.mode = m;
+        }
         if let Some(g) = o.ground.as_deref().and_then(GroundMode::parse) {
             app.layers.ground = g;
         }
@@ -967,6 +970,8 @@ impl App {
             ui.separator();
             if let Some(d) = self.doc.as_mut() {
                 crate::water_ui::panel(ui, d);
+                ui.separator();
+                crate::env_ui::panel(ui, d, &mut self.rsettings, self.r3d.as_ref().map_or("", |r| r.env.sky_status.as_str()));
                 ui.separator();
             }
             ui.heading("3D models");

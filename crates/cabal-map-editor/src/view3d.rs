@@ -724,6 +724,7 @@ impl App {
         r3d.water.enabled = self.layers.water;
         r3d.preview.clone_from(self.autofill.kinds());
         r3d.sync(doc.ver, m, &doc.stuff_names);
+        r3d.update_env(m, doc.ver, &doc.path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default());
         let hover = pick.filter(|_| t == Tool::Select);
         let eye = self.cam.eye();
         let tex = r3d.render(rs, &Frame { size_px, globals: g, lines: &lines, top_lines: &top, frustum: frustum(&rows), eye, fwd: self.cam.fwd(), selected: self.selected, hover });

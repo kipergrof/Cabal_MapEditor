@@ -51,6 +51,36 @@ Water is not a mesh in the `.mcl`. It is made of three things:
 
 `.gls` (glass) stuff shares the reflect plane but is not treated as water. A map without `.ewt` entities has no water even when the parameters are set.
 
+## Environment
+
+Survey of both clients (31 maps of a 2011-era client, 98 of an EP39 client; `crates/cabal-map/tests/environment.rs` re-checks it with `CABAL_DATA`). "Used" = what the editor's Game lighting mode reads (`cabal_map::env`).
+
+| Field | Finding | Certainty | Used |
+|---|---|---|---|
+| Light type | 3 (directional) on all 129 maps | certain | yes (other value = unusable light) |
+| Light direction | unit vector, y < 0 (pointing down) on all 129 maps, mostly one of ~10 presets (e.g. `0,-0.93,0.36`) | certain it is the sun direction; the handedness follows the game's left-handed world, so it is applied as stored | yes |
+| Diffuse | 1.0 on 119 maps, 0.61 on 9 (stadium / arena maps), 0.5 on 1 | meaning certain, scale uncertain | yes (colour of the sun) |
+| Specular | 1.0 on 120 maps, 0.69 on 9 (the same ones as the 0.61 diffuse); the alpha slot holds denormal garbage | not visibly used | no |
+| Ambient | 1.0 on 126 maps, 0.97-0.99 on 3: a placeholder, not a real ambient | placeholder, certain | no: default 0.5 used, and the UI says so |
+| Position, range, falloff, attenuation, theta, phi | zero or denormal garbage (uninitialised memory in a directional light) | garbage, certain | no |
+| FogStart / FogEnd | both 0 on 102 of 129 maps (fog off); otherwise real ranges 1000..19000 (a few `10 .. 100000`, `100 .. 10000`) | range semantics assumed (D3D linear fog, world units) | yes when `0 <= start < end <= 1e6` |
+| FogColor | RGB is meaningful (snow `C2ECFA`, desert `D69E61`, dungeon `1E1408`); the alpha byte is `FF` on most maps and `00` on 28 with an otherwise valid colour, so it is ignored; `00000000` = unset | RGB certain | yes (fog, horizon, background) |
+| MapStyle | 0 / 1; 1 = indoor / dungeon-like (no sky texture on 22 of 24 such maps) | strong correlation, meaning not proven | no |
+| env flag (>= 0x3EE) | 0 or 1, unknown | unknown | no |
+| ReflectLevel | water plane Y, see Water | high | water only |
+
+Env objects (section 2): `{name, minTime, maxTime, frequency, autoIntensity}`. They are **not** the sky. Of 183 entries 72 are particle/effect files (`.efx`, `.eps`: snow blowing, desert wind, rain, fog, falling leaves), 65 are models (`.ebm`, `.ebs`: a character or a prop), 4 are water tiles and 42 are empty strings (placeholders, ignored by the editor). The times and frequency look like a random spawn schedule of the effect (`0/0/1` on 122 entries, `50/50/1`, `50/50/5`, `80/100/90` with `autoIntensity` 255 are the other common ones). The editor shows and edits them but does not draw them.
+
+### Sky
+
+A map's sky is chosen **by file name**: `Data\ENV\<map file stem>.dds` (`world_01.mcl` -> `world_01.dds`, `world_01_vl.mcl` -> `world_01_vl.dds`; the extension case varies, `world_59.DDS` exists). No field of the `.mcl` names it. In the 2011-era client 15 maps have a sky texture and 16 have a 1x1 placeholder file; in the EP39 client 73 of 98 have one, 20 a placeholder and 5 no file. A 1x1 file or a missing file means no sky (indoor maps, `MapStyle` 1 on 22 of 24); the editor then builds a gradient from the fog colour.
+
+Texture format: 1024 x 1024, either uncompressed (BGR 24 or BGRA 32), DXT1 or DXT3 (EP39 files have a mip chain; only the top level is read). Layout (verified by looking at the images): a half cube, unfolded as a cross: the **up face** is the centre 512 x 512 square (x 256..768, y 256..768); the four **side faces** are 512 x 256 strips above, below, left and right of it, and the strip's outer edge (image border) is the horizon. The strips are continuous with the centre square along the shared edge. Which strip is which compass side and whether the whole sky is mirrored cannot be told from the data; the editor uses the plain unfolding (certain for continuity, a guess for orientation).
+
+EP39 only: `EnvironmentSetting.enc` (deflate + 4-byte xor, XML) has a `fog_color_setting` table (world id -> reference -> ARGB, 40 references) that looks like a per-world runtime fog colour override, next to per-world camera tables. Its colours agree in hue with the map's FogColor on the first worlds (e.g. world 1: map `C2ECFA`, table `B1C0C9`) but differ in value, and on later worlds they differ entirely, so it is not applied by the editor. Whether the game takes the fog colour from the table or from the map is unverified.
+
+What the Game lighting mode draws (all of it a plausible reconstruction, not a verified copy of the game): the sky box around the camera (no depth write, drawn first), linear fog with the map's colour and range on terrain, models and water (the range is multiplied by a factor for the free camera: x1 = the game's range, default x4), the background in the fog colour, and `ambient + diffuse * max(N.L, 0)` on models with `ambient` = the stored value when informative else 0.5 and `diffuse` = stored diffuse scaled by `1 - ambient`. Terrain gets fog and sky only: its colour map already carries the baked ambient + diffuse * N.L, so no second light is applied. Blended and additive model parts fade out into the fog instead of tinting.
+
 ## Versions
 
 0x3ED base. 0x3EE: +u32 after MapStyle. 0x3EF: additionally +1 byte per entity record.
