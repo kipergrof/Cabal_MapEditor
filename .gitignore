@@ -1,0 +1,19 @@
+target/
+dist/
+# never commit game data or renders of it
+*.mcl
+*.map
+*.ebm
+*.ebs
+*.ech
+*.dds
+*.bmp
+*.m
+*.ms
+*.msr
+worlds*-tmap.bin
+world*-tmap.bin
+extracted/
+selftest/
+conversion-report*.txt
+*.log

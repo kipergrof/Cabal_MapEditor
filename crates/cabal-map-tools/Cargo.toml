@@ -1,0 +1,18 @@
+[package]
+name = "cabal-map-tools"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dev-dependencies]
+serde_json = "1"
+
+[dependencies]
+cabal-map = { path = "../cabal-map" }
+serde_json = "1"
+base64 = "0.22"
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"
+dirs = "5"
+cabal-mapfile = { path = "../cabal-mapfile" }

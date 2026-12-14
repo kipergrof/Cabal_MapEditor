@@ -1,0 +1,35 @@
+//! CABAL `.mcl` map model, editing operations, rendering and validation.
+pub mod dxt;
+pub mod edit;
+pub mod font;
+pub mod mcl;
+pub mod render;
+pub mod testdata;
+pub mod tmap;
+pub mod validate;
+
+pub use edit::{Editor, Rect, Report};
+pub use mcl::Mcl;
+pub use tmap::Tmap;
+
+#[derive(Debug, Clone)]
+pub struct Error(pub String);
+
+impl Error {
+    pub fn new(s: impl Into<String>) -> Error {
+        Error(s.into())
+    }
+}
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl std::error::Error for Error {}
+impl From<std::io::Error> for Error {
+    fn from(e: std::io::Error) -> Error {
+        Error(e.to_string())
+    }
+}
+
+pub type Result<T> = std::result::Result<T, Error>;

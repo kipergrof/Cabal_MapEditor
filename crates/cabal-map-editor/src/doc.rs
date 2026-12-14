@@ -1,0 +1,240 @@
+//! The open document: tool sessions (shared with the MCP code), GPU texture caches and derived draw data.
+use crate::util::*;
+use cabal_map::dxt;
+use cabal_map::edit::Editor;
+use cabal_map::mcl::*;
+use cabal_map_tools::{call_tool, Config, Sessions};
+use eframe::egui::{self, ColorImage, TextureHandle, TextureOptions};
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+
+pub struct EntFoot {
+    pub id: usize,
+    /// Footprint polygon (convex hull of the rotated model box) in cell coordinates.
+    pub poly: Vec<[f32; 2]>,
+    pub min: [f32; 2],
+    pub max: [f32; 2],
+    pub area: f32,
+    pub col: [u8; 3],
+}
+
+#[derive(Default)]
+struct Hashes {
+    color: Vec<u64>,
+    attr: u64,
+    height: u64,
+    ents: u64,
+}
+
+pub struct Doc {
+    pub sess: Sessions,
+    pub id: String,
+    pub path: PathBuf,
+    pub name: String,
+    pub modified: bool,
+    pub changed: bool,
+    pub ver: u64,
+    hashes: Hashes,
+    pub block_tex: Vec<Option<TextureHandle>>,
+    pub attr_tex: Option<TextureHandle>,
+    pub shade_tex: Option<TextureHandle>,
+    pub feet: Vec<EntFoot>,
+    pub stuff_names: Vec<String>,
+    pub thumbs: Vec<Option<TextureHandle>>,
+}
+
+pub fn world_number(name: &str) -> Option<u32> {
+    let stem = name.rsplit(['\\', '/']).next()?.to_lowercase();
+    stem.strip_prefix("world_")?.strip_suffix(".mcl")?.parse().ok()
+}
+
+impl Doc {
+    pub fn open(path: &Path, cfg: Config, ctx: &egui::Context) -> Result<Doc, String> {
+        let mut sess = Sessions::new(cfg);
+        let args = json!({"path": path.to_string_lossy()});
+        call_tool("map_open", &args, &mut sess)?;
+        let id = sess.last.clone().ok_or("open failed")?;
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let mut d = Doc {
+            sess,
+            id,
+            path: path.to_path_buf(),
+            name,
+            modified: false,
+            changed: true,
+            ver: 0,
+            hashes: Hashes { color: vec![0; BLOCKS], ..Default::default() },
+            block_tex: (0..BLOCKS).map(|_| None).collect(),
+            attr_tex: None,
+            shade_tex: None,
+            feet: Vec::new(),
+            stuff_names: Vec::new(),
+            thumbs: Vec::new(),
+        };
+        d.refresh(ctx);
+        d.modified = false;
+        Ok(d)
+    }
+
+    pub fn ed(&self) -> &Editor {
+        &self.sess.sessions[&self.id].ed
+    }
+    pub fn ed_mut(&mut self) -> &mut Editor {
+        &mut self.sess.sessions.get_mut(&self.id).unwrap().ed
+    }
+    pub fn mcl(&self) -> &Mcl {
+        &self.ed().mcl
+    }
+    pub fn orig_bytes(&self) -> &[u8] {
+        &self.sess.sessions[&self.id].orig_bytes
+    }
+
+    /// Calls a shared MCP tool on this document and marks it changed.
+    pub fn tool(&mut self, name: &str, args: Value) -> cabal_map_tools::ToolResult {
+        let mut a = args;
+        if let Some(o) = a.as_object_mut() {
+            o.remove("map");
+        }
+        let r = call_tool(name, &a, &mut self.sess);
+        self.changed = true;
+        r
+    }
+
+    /// Re-derives textures/overlays for whatever changed since the last call (cheap hashes decide).
+    pub fn refresh(&mut self, ctx: &egui::Context) {
+        if !self.changed {
+            return;
+        }
+        self.changed = false;
+        self.ver += 1;
+        let mcl = &self.sess.sessions[&self.id].ed.mcl;
+        for j in 0..BLOCKS {
+            let h = hash_bytes(&mcl.color_maps[j]);
+            if h != self.hashes.color[j] || self.block_tex[j].is_none() {
+                self.hashes.color[j] = h;
+                let img = match dxt::decode_dxt1(&mcl.color_maps[j]) {
+                    Ok(i) => ColorImage::from_rgb([i.w, i.h], &i.rgb),
+                    Err(_) => ColorImage::filled([8, 8], egui::Color32::from_gray(50)),
+                };
+                match &mut self.block_tex[j] {
+                    Some(t) => t.set(img, TextureOptions::LINEAR),
+                    None => self.block_tex[j] = Some(ctx.load_texture(format!("cm{}", j), img, TextureOptions::LINEAR)),
+                }
+            }
+        }
+        let ah = hash_u32s(&mcl.attr);
+        if ah != self.hashes.attr || self.attr_tex.is_none() {
+            self.hashes.attr = ah;
+            let mut px = vec![egui::Color32::TRANSPARENT; A_DIM * A_DIM];
+            for cz in 0..A_DIM {
+                for cx in 0..A_DIM {
+                    let a = mcl.aget(cx, cz);
+                    px[cz * A_DIM + cx] = if a & 1 != 0 {
+                        egui::Color32::from_rgba_unmultiplied(230, 30, 30, 80)
+                    } else if a & 0x04 != 0 {
+                        egui::Color32::from_rgba_unmultiplied(240, 220, 40, 55)
+                    } else if a & 0x02 != 0 {
+                        egui::Color32::from_rgba_unmultiplied(60, 120, 255, 55)
+                    } else if a & 0x18 != 0 {
+                        egui::Color32::from_rgba_unmultiplied(255, 150, 30, 55)
+                    } else {
+                        egui::Color32::TRANSPARENT
+                    };
+                }
+            }
+            let img = ColorImage::new([A_DIM, A_DIM], px);
+            match &mut self.attr_tex {
+                Some(t) => t.set(img, TextureOptions::NEAREST),
+                None => self.attr_tex = Some(ctx.load_texture("attr", img, TextureOptions::NEAREST)),
+            }
+        }
+        let hh = hash_f32s(&mcl.height);
+        if hh != self.hashes.height || self.shade_tex.is_none() {
+            self.hashes.height = hh;
+            // hillshade from the height gradient along the (1,1) diagonal; 0.5 = flat
+            let mut px = vec![egui::Color32::TRANSPARENT; A_DIM * A_DIM];
+            for cz in 0..A_DIM {
+                for cx in 0..A_DIM {
+                    let d = mcl.hget(cx, cz) - mcl.hget(cx + 1, cz + 1) + 0.5 * (mcl.hget(cx + 1, cz) - mcl.hget(cx, cz + 1));
+                    let s = (0.5 + d / 160.0).clamp(0.0, 1.0);
+                    let v = (s * 255.0) as u8;
+                    px[cz * A_DIM + cx] = egui::Color32::from_rgba_unmultiplied(v, v, v, 255);
+                }
+            }
+            let img = ColorImage::new([A_DIM, A_DIM], px);
+            match &mut self.shade_tex {
+                Some(t) => t.set(img, TextureOptions::LINEAR),
+                None => self.shade_tex = Some(ctx.load_texture("shade", img, TextureOptions::LINEAR)),
+            }
+        }
+        let mut eh: u64 = hash_f32s(&mcl.entities.iter().flat_map(|e| e.pos.into_iter().chain(e.rot).chain(e.scale)).collect::<Vec<_>>());
+        eh ^= mcl.entities.iter().fold(0u64, |a, e| a.wrapping_mul(31).wrapping_add(e.stuff as u64));
+        eh ^= (mcl.stuffs.len() as u64) << 40;
+        if eh != self.hashes.ents || self.feet.len() != mcl.entities.len() {
+            self.hashes.ents = eh;
+            self.stuff_names = mcl.stuffs.iter().map(|s| decode_cp949(&s.name)).collect();
+            self.feet = mcl.entities.iter().enumerate().map(|(i, e)| foot(mcl, i, e, &self.stuff_names)).collect();
+        }
+        let ed = &self.sess.sessions[&self.id].ed;
+        self.modified = !ed.diff().is_empty();
+    }
+
+    pub fn thumb(&mut self, ctx: &egui::Context, i: usize) -> Option<TextureHandle> {
+        let n = self.mcl().textures.len();
+        if self.thumbs.len() != n {
+            self.thumbs = (0..n).map(|_| None).collect();
+        }
+        if self.thumbs[i].is_none() {
+            let img = dxt::decode_dxt1(&self.mcl().textures[i]).ok()?;
+            let ci = ColorImage::from_rgb([img.w, img.h], &img.rgb);
+            self.thumbs[i] = Some(ctx.load_texture(format!("tex{}", i), ci, TextureOptions::LINEAR));
+        }
+        self.thumbs[i].clone()
+    }
+
+    /// Ground height under world (x, z): bilinear on the height grid.
+    pub fn ground(&self, x: f32, z: f32) -> f32 {
+        ground_height(self.mcl(), x, z)
+    }
+}
+
+/// Terrain height as the client computes it.
+pub fn ground_height(m: &Mcl, x: f32, z: f32) -> f32 {
+    crate::xform::client_height(m, x, z)
+}
+
+pub fn box_corners(mcl: &Mcl, e: &Placed) -> [[f32; 3]; 8] {
+    let (lo, hi) = match usize::try_from(e.stuff).ok().and_then(|i| mcl.stuffs.get(i)) {
+        Some(s) => (s.vmin, s.vmax),
+        None => ([-50.0, 0.0, -50.0], [50.0, 100.0, 50.0]),
+    };
+    let mut out = [[0.0; 3]; 8];
+    for (k, o) in out.iter_mut().enumerate() {
+        let v = [
+            if k & 1 == 0 { lo[0] } else { hi[0] } * e.scale[0],
+            if k & 2 == 0 { lo[1] } else { hi[1] } * e.scale[1],
+            if k & 4 == 0 { lo[2] } else { hi[2] } * e.scale[2],
+        ];
+        let r = rotate(e.rot, v);
+        *o = [r[0] + e.pos[0], r[1] + e.pos[1], r[2] + e.pos[2]];
+    }
+    out
+}
+
+fn foot(mcl: &Mcl, id: usize, e: &Placed, names: &[String]) -> EntFoot {
+    let pts: Vec<[f32; 2]> = box_corners(mcl, e).iter().map(|c| [c[0] / CELL, c[2] / CELL]).collect();
+    let mut poly = hull(pts);
+    if poly.len() < 3 {
+        let (x, z) = (e.pos[0] / CELL, e.pos[2] / CELL);
+        poly = vec![[x - 0.25, z - 0.25], [x + 0.25, z - 0.25], [x + 0.25, z + 0.25], [x - 0.25, z + 0.25]];
+    }
+    let (mut mn, mut mx) = ([f32::MAX; 2], [f32::MIN; 2]);
+    for p in &poly {
+        for k in 0..2 {
+            mn[k] = mn[k].min(p[k]);
+            mx[k] = mx[k].max(p[k]);
+        }
+    }
+    let name = usize::try_from(e.stuff).ok().and_then(|i| names.get(i)).map(|s| s.as_str()).unwrap_or("");
+    EntFoot { id, area: poly_area(&poly), poly, min: mn, max: mx, col: model_colour(name) }
+}

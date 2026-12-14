@@ -1,0 +1,17 @@
+[workspace]
+resolver = "2"
+members = ["crates/cabal-map", "crates/cabal-map-cli", "crates/cabal-map-tools", "crates/cabal-map-editor", "crates/cabal-mapfile", "crates/cabal-ebm"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+authors = ["kipergrof"]
+repository = "https://github.com/kipergrof/Cabal_MapEditor"
+
+[profile.release]
+opt-level = 3
+
+# round-trip tests parse 10 MB files; keep the test profile fast
+[profile.test]
+opt-level = 3

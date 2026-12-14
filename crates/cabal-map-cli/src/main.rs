@@ -1,0 +1,310 @@
+//! `cabal-map` CLI: headless inspection/conversion of CABAL `.mcl` maps plus the MCP server (`cabal-map mcp`).
+mod mcp;
+
+use cabal_map::edit::Rect;
+use cabal_map::mcl::{client_block_md5, md5_field, Mcl};
+use cabal_map::render::{self, ViewOptions};
+use cabal_map::validate::{validate, Severity};
+use cabal_map::Tmap;
+use cabal_map_tools::settings::{self, Settings};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+const USAGE: &str = "cabal-map <command>
+  info <mcl>
+  roundtrip <mcl...> | --all <dir>
+  validate <mcl> [--tmap <file>]
+  render <mcl> [--rect x0,z0,x1,z1 | --block N] [--overlay blocked,grid,entities,npcs,warps] [--size N] [--kind view|heightmap|attr] -o out.png
+  export-tmap <mcl> --base <tmap> -o <out>
+  to-map <mcl> [--out <dir>] [--data <original-editor Data dir>] [--textures <dir>] [--samples <dir>] [--keep-shop] [--overwrite] [--world N]
+  mcp [--attach | --headless] [--allow-overwrite]
+  settings                       print the effective settings and the config file location
+
+Shared flags (override the environment and the config file): --workspace <dir>, --data-dir <client Data dir>,
+  --serpent-data <dir>, --textures <dir>, --samples <dir>, --protect <dir>
+Environment: CABAL_DATA, CABAL_MAP_WORKSPACE, CABAL_SERPENT_DATA, CABAL_MAP_TEXTURES, CABAL_MAP_SAMPLES, CABAL_MAP_PROTECTED (; separated), CABAL_MAP_CONFIG
+Config file: %APPDATA%/cabal-map-editor/config.toml";
+
+struct Args {
+    pos: Vec<String>,
+    opts: Vec<(String, Option<String>)>,
+}
+
+impl Args {
+    fn parse(raw: &[String], flags: &[&str]) -> Args {
+        let (mut pos, mut opts) = (Vec::new(), Vec::new());
+        let mut i = 0;
+        while i < raw.len() {
+            let a = &raw[i];
+            if a.starts_with('-') && a.len() > 1 {
+                if flags.contains(&a.as_str()) {
+                    opts.push((a.clone(), None));
+                } else {
+                    opts.push((a.clone(), raw.get(i + 1).cloned()));
+                    i += 1;
+                }
+            } else {
+                pos.push(a.clone());
+            }
+            i += 1;
+        }
+        Args { pos, opts }
+    }
+    fn get(&self, names: &[&str]) -> Option<&str> {
+        self.opts.iter().find(|(k, _)| names.contains(&k.as_str())).and_then(|(_, v)| v.as_deref())
+    }
+    fn has(&self, name: &str) -> bool {
+        self.opts.iter().any(|(k, _)| k == name)
+    }
+}
+
+/// Config file + environment, then the command-line flags on top.
+fn settings_from(a: &Args) -> Settings {
+    let mut s = Settings::resolved();
+    let p = |names: &[&str]| a.get(names).map(PathBuf::from);
+    if let Some(v) = p(&["--data-dir"]) {
+        s.data_dir = Some(v);
+    }
+    if let Some(v) = p(&["--workspace"]) {
+        s.workspace = Some(v);
+    }
+    if let Some(v) = p(&["--serpent-data"]) {
+        s.serpent_data_dir = Some(v);
+    }
+    if let Some(v) = p(&["--textures"]) {
+        s.map_texture_dir = Some(v);
+    }
+    if let Some(v) = p(&["--samples"]) {
+        s.map_samples_dir = Some(v);
+    }
+    s.protected_dirs.extend(a.opts.iter().filter(|(k, _)| k == "--protect").filter_map(|(_, v)| v.clone()).map(PathBuf::from));
+    s
+}
+
+fn main() -> ExitCode {
+    let raw: Vec<String> = std::env::args().skip(1).collect();
+    let Some(cmd) = raw.first() else {
+        eprintln!("{}", USAGE);
+        return ExitCode::from(2);
+    };
+    let rest = &raw[1..];
+    let r = match cmd.as_str() {
+        "info" => cmd_info(rest),
+        "roundtrip" => cmd_roundtrip(rest),
+        "validate" => cmd_validate(rest),
+        "render" => cmd_render(rest),
+        "export-tmap" => cmd_export_tmap(rest),
+        "to-map" => cmd_to_map(rest),
+        "settings" => {
+            let a = Args::parse(rest, &[]);
+            let st = settings_from(&a);
+            println!("config file: {}{}", settings::config_path().display(), if settings::config_path().is_file() { "" } else { " (not created yet)" });
+            println!("effective workspace: {}", st.workspace_or_default().display());
+            println!("{}", toml_text(&st));
+            Ok(true)
+        }
+        "mcp" => {
+            let a = Args::parse(rest, &["--allow-overwrite", "--attach", "--headless"]);
+            let mode = if a.has("--headless") {
+                mcp::Mode::Headless
+            } else if a.has("--attach") {
+                mcp::Mode::Attach
+            } else {
+                mcp::Mode::Auto
+            };
+            mcp::serve(settings_from(&a).to_config(a.has("--allow-overwrite")), mode);
+            Ok(true)
+        }
+        "-h" | "--help" | "help" => {
+            println!("{}", USAGE);
+            Ok(true)
+        }
+        _ => Err(format!("unknown command '{}'\n{}", cmd, USAGE)),
+    };
+    match r {
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) => ExitCode::from(1),
+        Err(e) => {
+            eprintln!("error: {}", e);
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn toml_text(s: &Settings) -> String {
+    let c = s.to_config(false);
+    format!(
+        "data_dir = {:?}\nserpent_data_dir = {:?}\nmap_texture_dir = {:?}\nmap_samples_dir = {:?}\nprotected_dirs = {:?}",
+        c.data_dir, c.serpent_data_dir, c.map_texture_dir, c.map_samples_dir, c.protected_dirs
+    )
+}
+
+fn need<'a>(a: &'a Args, what: &str) -> Result<&'a str, String> {
+    a.pos.first().map(|s| s.as_str()).ok_or_else(|| format!("missing {}\n{}", what, USAGE))
+}
+
+fn cmd_info(rest: &[String]) -> Result<bool, String> {
+    let a = Args::parse(rest, &[]);
+    let path = need(&a, "<mcl>")?;
+    let raw = std::fs::read(path).map_err(|e| format!("{}: {}", path, e))?;
+    let m = Mcl::parse(&raw).map_err(|e| e.to_string())?;
+    let h = &m.header;
+    println!(
+        "version 0x{:x}  md5field 0x{:08x}  mapstyle {}  reflect {:.1}  fog {:.0}..{:.0} colour 0x{:08x}  index ({},{})",
+        h.version, h.md5, h.map_style, h.reflect_level, h.fog_start, h.fog_end, h.fog_color, m.index_x, m.index_z
+    );
+    println!("{:<20} {:>10} {:>10} count", "section", "offset", "size");
+    for s in &m.sections {
+        println!("{:<20} 0x{:08x} {:>10} {}", s.name, s.offset, s.size, s.count.map(|c| c.to_string()).unwrap_or_default());
+    }
+    let name = Path::new(path).file_name().unwrap().to_string_lossy().into_owned();
+    let f = md5_field(&raw, &name);
+    println!(
+        "file size {}; md5 field {} (editor formula {:08x}); client xdata block md5 [40,552) = {}; entities {} stuffs {} npcs {} warps {} textures {}",
+        raw.len(),
+        if f == h.md5 { "OK" } else { "MISMATCH" },
+        f,
+        client_block_md5(&raw),
+        m.entities.len(),
+        m.stuffs.len(),
+        m.npcs.len(),
+        m.warps.len(),
+        m.textures.len()
+    );
+    Ok(true)
+}
+
+fn cmd_roundtrip(rest: &[String]) -> Result<bool, String> {
+    let a = Args::parse(rest, &[]);
+    let mut files: Vec<PathBuf> = a.pos.iter().map(PathBuf::from).collect();
+    if let Some(d) = a.get(&["--all"]) {
+        let mut v: Vec<PathBuf> = std::fs::read_dir(d).map_err(|e| format!("{}: {}", d, e))?.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.extension().map_or(false, |x| x == "mcl")).collect();
+        v.sort();
+        files.extend(v);
+    }
+    if files.is_empty() {
+        return Err("no files".into());
+    }
+    let (mut ok, mut fail) = (0, 0);
+    for f in &files {
+        let name = f.file_name().unwrap().to_string_lossy().into_owned();
+        let res = std::fs::read(f).map_err(|e| e.to_string()).and_then(|raw| {
+            let m = Mcl::parse(&raw).map_err(|e| format!("parse error: {}", e))?;
+            let out = m.to_bytes(&name);
+            if out == raw {
+                Ok(format!("v{:x}", m.header.version))
+            } else {
+                let d = out.iter().zip(raw.iter()).position(|(x, y)| x != y).unwrap_or(out.len().min(raw.len()));
+                Err(format!("first diff at 0x{:x}, sizes {} vs {}", d, raw.len(), out.len()))
+            }
+        });
+        match res {
+            Ok(v) => {
+                ok += 1;
+                println!("{:<14} {} OK", name, v);
+            }
+            Err(e) => {
+                fail += 1;
+                println!("{:<14} FAIL {}", name, e);
+            }
+        }
+    }
+    println!("total OK={} FAIL={}", ok, fail);
+    Ok(fail == 0)
+}
+
+fn cmd_validate(rest: &[String]) -> Result<bool, String> {
+    let a = Args::parse(rest, &[]);
+    let path = need(&a, "<mcl>")?;
+    let raw = std::fs::read(path).map_err(|e| format!("{}: {}", path, e))?;
+    let m = Mcl::parse(&raw).map_err(|e| e.to_string())?;
+    let t = match a.get(&["--tmap"]) {
+        Some(p) => Some(Tmap::load(p).map_err(|e| e.to_string())?),
+        None => None,
+    };
+    let issues = validate(&m, t.as_ref(), Some(&raw));
+    for i in &issues {
+        println!("{}", i);
+    }
+    let errs = issues.iter().filter(|i| i.severity == Severity::Error).count();
+    println!("{} error(s), {} warning(s)", errs, issues.iter().filter(|i| i.severity == Severity::Warning).count());
+    Ok(errs == 0)
+}
+
+fn cmd_render(rest: &[String]) -> Result<bool, String> {
+    let a = Args::parse(rest, &[]);
+    let path = need(&a, "<mcl>")?;
+    let m = Mcl::load(path).map_err(|e| e.to_string())?;
+    let rect = if let Some(r) = a.get(&["--rect"]) {
+        Rect::parse(r)
+    } else if let Some(b) = a.get(&["--block"]) {
+        Rect::block(b.parse().map_err(|_| "bad --block".to_string())?)
+    } else {
+        Ok(Rect::new(0, 0, 255, 255))
+    }
+    .map_err(|e| e.to_string())?;
+    let size: u32 = a.get(&["--size"]).map(|s| s.parse().map_err(|_| "bad --size".to_string())).transpose()?.unwrap_or(768);
+    let out = a.get(&["-o"]).ok_or("missing -o out.png")?;
+    let png = match a.get(&["--kind"]).unwrap_or("view") {
+        "view" => {
+            let o = ViewOptions { size, ..Default::default() }.with_overlays(a.get(&["--overlay"]).unwrap_or("")).map_err(|e| e.to_string())?;
+            let v = render::render_view(&m, rect, &o).map_err(|e| e.to_string())?;
+            for (n, c, k) in &v.legend {
+                println!("rgb({},{},{}) x{} {}", c[0], c[1], c[2], k, n);
+            }
+            println!("{}x{} px, {:.2} px/cell", v.width, v.height, v.px_per_cell);
+            v.png
+        }
+        "heightmap" => {
+            let (p, lo, hi) = render::render_heightmap(&m, rect, size).map_err(|e| e.to_string())?;
+            println!("height {:.1} (black) .. {:.1} (white)", lo, hi);
+            p
+        }
+        "attr" => render::render_attr(&m, rect, size).map_err(|e| e.to_string())?,
+        k => return Err(format!("unknown --kind '{}'", k)),
+    };
+    std::fs::write(out, png).map_err(|e| format!("{}: {}", out, e))?;
+    println!("wrote {}", out);
+    Ok(true)
+}
+
+fn cmd_export_tmap(rest: &[String]) -> Result<bool, String> {
+    let a = Args::parse(rest, &[]);
+    let path = need(&a, "<mcl>")?;
+    let m = Mcl::load(path).map_err(|e| e.to_string())?;
+    let base = a.get(&["--base"]).ok_or("missing --base <tmap>")?;
+    let out = a.get(&["-o"]).ok_or("missing -o <out>")?;
+    if Path::new(base) == Path::new(out) {
+        return Err("refusing to overwrite the base tmap".into());
+    }
+    let mut t = Tmap::load(base).map_err(|e| e.to_string())?;
+    let before = t.diff_blocked(&m.attr).len();
+    let n = t.sync_from_attr(&m.attr);
+    t.save(out).map_err(|e| e.to_string())?;
+    println!("tmap blocked-bit mismatches before: {}, dwords written: {}, wrote {}", before, n, out);
+    Ok(true)
+}
+
+fn cmd_to_map(rest: &[String]) -> Result<bool, String> {
+    let a = Args::parse(rest, &["--keep-shop", "--overwrite"]);
+    let path = need(&a, "<mcl>")?;
+    let mut st = settings_from(&a);
+    if st.data_dir.is_none() {
+        st.data_dir = settings::detect_data_dir(Path::new(path));
+    }
+    let mcl = Mcl::load(path).map_err(|e| e.to_string())?;
+    let args = cabal_map_tools::export::ExportArgs {
+        out_dir: a.get(&["--out", "-o"]).map(PathBuf::from),
+        textures_dir: None,
+        samples_dir: None,
+        data_dir: a.get(&["--data"]).map(PathBuf::from),
+        keep_shop: a.has("--keep-shop"),
+        overwrite: a.has("--overwrite"),
+        world: a.get(&["--world"]).map(|w| w.parse().map_err(|_| "bad --world".to_string())).transpose()?,
+    };
+    let mut cfg = st.to_config(false);
+    cfg.protected_dirs.extend(settings::detect_data_dir(Path::new(path)));
+    let o = cabal_map_tools::export::export_map(&mcl, Path::new(path), &args, &cfg, &|m| eprintln!("... {}", m))?;
+    println!("{}", o.summary);
+    Ok(o.open_errors == 0)
+}

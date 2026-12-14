@@ -1,0 +1,19 @@
+[package]
+name = "cabal-ebm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Loader for CABAL Online .ebm static/skinned mesh files"
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "ebm"
+path = "src/bin/ebm.rs"
+
+[dependencies]
+encoding_rs = "0.8"
+png = "0.17"
+cabal-map = { path = "../cabal-map" }

@@ -1,0 +1,804 @@
+//! Shared MCP tool implementations: used by the `cabal-map mcp` stdio server and by the GUI editor's control endpoint.
+//! Open maps live in memory; edits never touch the source file. `map_save` writes new files under the workspace.
+use base64::Engine;
+use cabal_map::edit::*;
+use cabal_map::mcl::{client_block_md5, Mcl, CELL};
+use cabal_map::render::{self, ViewOptions};
+use cabal_map::validate::{validate, Severity};
+use cabal_map::Tmap;
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::path::{Component, Path, PathBuf};
+
+pub mod export;
+pub mod settings;
+
+const MAX_VIEW: u32 = 1280;
+
+#[derive(Clone, Debug)]
+pub struct Config {
+    /// Default output folder (relative output paths resolve against it).
+    pub workspace: PathBuf,
+    pub allow_overwrite: bool,
+    /// Game client `Data` folder (model lookup); also write-protected.
+    pub data_dir: Option<PathBuf>,
+    pub serpent_data_dir: Option<PathBuf>,
+    pub map_texture_dir: Option<PathBuf>,
+    pub map_samples_dir: Option<PathBuf>,
+    /// Never written to (recursively), besides `data_dir`.
+    pub protected_dirs: Vec<PathBuf>,
+}
+
+impl Default for Config {
+    fn default() -> Config {
+        Config { workspace: settings::default_workspace(), allow_overwrite: false, data_dir: None, serpent_data_dir: None, map_texture_dir: None, map_samples_dir: None, protected_dirs: Vec::new() }
+    }
+}
+
+pub struct Session {
+    pub ed: Editor,
+    pub source: PathBuf,
+    pub orig_bytes: Vec<u8>,
+}
+
+pub struct Sessions {
+    pub cfg: Config,
+    pub sessions: HashMap<String, Session>,
+    pub last: Option<String>,
+    counter: usize,
+}
+
+pub enum Out {
+    Text(String),
+    Image(Vec<u8>),
+}
+
+pub type ToolResult = Result<Vec<Out>, String>;
+
+impl Sessions {
+    pub fn new(cfg: Config) -> Sessions {
+        Sessions { cfg, sessions: HashMap::new(), last: None, counter: 0 }
+    }
+}
+
+/// Executes one tool against the sessions. Unknown names are an error result.
+pub fn call_tool(name: &str, args: &Value, s: &mut Sessions) -> ToolResult {
+    s.call(name, args)
+}
+
+/// MCP `tools/call` result object.
+pub fn result_json(r: ToolResult) -> Value {
+    match r {
+        Ok(outs) => json!({"content": outs.into_iter().map(content).collect::<Vec<_>>(), "isError": false}),
+        Err(e) => json!({"content": [{"type": "text", "text": e}], "isError": true}),
+    }
+}
+
+/// Inverse of `result_json` (used when forwarding to the GUI).
+pub fn json_to_result(v: &Value) -> ToolResult {
+    let mut outs = Vec::new();
+    for c in v.get("content").and_then(|c| c.as_array()).cloned().unwrap_or_default() {
+        match c.get("type").and_then(|t| t.as_str()) {
+            Some("image") => {
+                let d = c.get("data").and_then(|d| d.as_str()).unwrap_or("");
+                outs.push(Out::Image(base64::engine::general_purpose::STANDARD.decode(d).map_err(|e| e.to_string())?));
+            }
+            _ => outs.push(Out::Text(c.get("text").and_then(|t| t.as_str()).unwrap_or("").to_string())),
+        }
+    }
+    if v.get("isError").and_then(|b| b.as_bool()).unwrap_or(false) {
+        return Err(outs.iter().filter_map(|o| if let Out::Text(t) = o { Some(t.as_str()) } else { None }).collect::<Vec<_>>().join("\n"));
+    }
+    Ok(outs)
+}
+
+/// Tools that change the document (the GUI refuses them while "Allow AI edits" is off).
+pub fn is_edit_tool(name: &str) -> bool {
+    !matches!(
+        name,
+        "map_info" | "map_view" | "map_get_cells" | "map_list_entities" | "map_list_textures" | "map_list_npcs" | "map_list_warps" | "map_list_models" | "map_diff" | "map_validate" | "map_save" | "map_export_map" | "map_focus" | "map_select"
+    )
+}
+
+fn content(o: Out) -> Value {
+    match o {
+        Out::Text(t) => json!({"type": "text", "text": t}),
+        Out::Image(b) => json!({"type": "image", "data": base64::engine::general_purpose::STANDARD.encode(b), "mimeType": "image/png"}),
+    }
+}
+
+// ---- argument helpers ----------------------------------------------------------------------------------------
+
+struct A<'a>(&'a Value);
+
+impl<'a> A<'a> {
+    fn str(&self, k: &str) -> Option<&'a str> {
+        self.0.get(k).and_then(|v| v.as_str())
+    }
+    fn req_str(&self, k: &str) -> Result<&'a str, String> {
+        self.str(k).ok_or_else(|| format!("missing string argument '{}'", k))
+    }
+    fn f(&self, k: &str) -> Result<Option<f32>, String> {
+        match self.0.get(k) {
+            None | Some(Value::Null) => Ok(None),
+            Some(v) => v.as_f64().map(|x| Some(x as f32)).ok_or_else(|| format!("'{}' must be a number", k)),
+        }
+    }
+    fn u(&self, k: &str) -> Result<Option<usize>, String> {
+        match self.0.get(k) {
+            None | Some(Value::Null) => Ok(None),
+            Some(v) => v.as_u64().map(|x| Some(x as usize)).ok_or_else(|| format!("'{}' must be a non-negative integer", k)),
+        }
+    }
+    fn req_u(&self, k: &str) -> Result<usize, String> {
+        self.u(k)?.ok_or_else(|| format!("missing integer argument '{}'", k))
+    }
+    fn bool(&self, k: &str, default: bool) -> bool {
+        self.0.get(k).and_then(|v| v.as_bool()).unwrap_or(default)
+    }
+    fn vec(&self, k: &str, n: usize) -> Result<Option<Vec<f32>>, String> {
+        match self.0.get(k) {
+            None | Some(Value::Null) => Ok(None),
+            Some(Value::Array(a)) if a.len() == n && a.iter().all(|x| x.is_number()) => Ok(Some(a.iter().map(|x| x.as_f64().unwrap() as f32).collect())),
+            _ => Err(format!("'{}' must be an array of {} numbers", k, n)),
+        }
+    }
+    fn vec3(&self, k: &str) -> Result<Option<[f32; 3]>, String> {
+        Ok(self.vec(k, 3)?.map(|v| [v[0], v[1], v[2]]))
+    }
+    /// `rect` (array or "x0,z0,x1,z1") or `block` (0..63).
+    fn rect_opt(&self, k: &str) -> Result<Option<Rect>, String> {
+        match self.0.get(k) {
+            Some(Value::Array(a)) if a.len() == 4 && a.iter().all(|x| x.as_i64().is_some()) => {
+                let v: Vec<i32> = a.iter().map(|x| x.as_i64().unwrap() as i32).collect();
+                Ok(Some(Rect::new(v[0].min(v[2]), v[1].min(v[3]), v[0].max(v[2]), v[1].max(v[3]))))
+            }
+            Some(Value::String(s)) => Rect::parse(s).map(Some).map_err(|e| e.to_string()),
+            None | Some(Value::Null) => Ok(None),
+            _ => Err(format!("'{}' must be [x0,z0,x1,z1] (integers)", k)),
+        }
+    }
+    fn rect_or_block(&self) -> Result<Option<Rect>, String> {
+        if let Some(r) = self.rect_opt("rect")? {
+            return Ok(Some(r));
+        }
+        match self.u("block")? {
+            Some(b) => Rect::block(b).map(Some).map_err(|e| e.to_string()),
+            None => Ok(None),
+        }
+    }
+    fn rect(&self) -> Result<Rect, String> {
+        self.rect_or_block()?.ok_or_else(|| "give 'rect' [x0,z0,x1,z1] (cells) or 'block' (0..63)".to_string())
+    }
+}
+
+fn e2s(e: cabal_map::Error) -> String {
+    e.0
+}
+
+fn rep(sess: &Session, r: Report) -> ToolResult {
+    let (u, re) = sess.ed.undo_depth();
+    Ok(vec![Out::Text(format!("{}\n(undo steps: {}, redo: {})", r.summary, u, re))])
+}
+
+// ---- path safety -----------------------------------------------------------------------------------------------
+
+/// Lexical normalisation (resolves . and ..); parent is canonicalised when it exists so symlinks cannot hide a target.
+fn normalize(p: &Path) -> PathBuf {
+    let abs = std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf());
+    let mut out = PathBuf::new();
+    for c in abs.components() {
+        match c {
+            Component::ParentDir => {
+                out.pop();
+            }
+            Component::CurDir => {}
+            c => out.push(c.as_os_str()),
+        }
+    }
+    if let (Some(parent), Some(name)) = (out.parent(), out.file_name()) {
+        if let Ok(cp) = std::fs::canonicalize(parent) {
+            return cp.join(name);
+        }
+    }
+    out
+}
+
+fn same_path(a: &Path, b: &Path) -> bool {
+    let (a, b) = (normalize(a), normalize(b));
+    a.to_string_lossy().trim_start_matches(r"\\?\").to_lowercase() == b.to_string_lossy().trim_start_matches(r"\\?\").to_lowercase()
+}
+
+/// Shared write guard: never the listed files, never inside a protected folder or overwriting an existing file next to a
+/// listed file (the opened map's folder), unless `allow_overwrite`.
+pub fn check_write_target(cfg: &Config, out: &Path, protect: &[&Path]) -> Result<(), String> {
+    for p in protect {
+        if same_path(out, p) {
+            return Err(format!("refusing to overwrite the opened/base file {}", p.display()));
+        }
+    }
+    if !cfg.allow_overwrite {
+        for d in cfg.data_dir.iter().chain(cfg.protected_dirs.iter()) {
+            if is_under(out, d) {
+                return Err(format!("refusing to write under protected folder '{}' (start with --allow-overwrite to permit)", d.display()));
+            }
+        }
+        if out.exists() {
+            for p in protect {
+                if let (Some(a), Some(b)) = (normalize(out).parent().map(|x| x.to_path_buf()), normalize(p).parent().map(|x| x.to_path_buf())) {
+                    if same_path(&a, &b) {
+                        return Err(format!("refusing to overwrite an existing file in the folder of the opened file ({})", a.display()));
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn lower_key(p: &Path) -> String {
+    normalize(p).to_string_lossy().trim_start_matches(r"\\?\").to_lowercase().replace('\\', "/")
+}
+
+/// `p` equals `dir` or lies below it (case-insensitive, lexical).
+pub fn is_under(p: &Path, dir: &Path) -> bool {
+    let (p, d) = (lower_key(p), lower_key(dir));
+    let d = d.trim_end_matches('/');
+    p == d || p.starts_with(&format!("{d}/"))
+}
+
+// ---- tool dispatch -----------------------------------------------------------------------------------------------
+
+impl Sessions {
+    fn session_a(&mut self, a: &A) -> Result<&mut Session, String> {
+        let id = match a.str("map") {
+            Some(m) => m.to_string(),
+            None => self.last.clone().ok_or("no map open: call map_open first")?,
+        };
+        self.sessions.get_mut(&id).ok_or_else(|| format!("unknown map session '{}'", id))
+    }
+
+    fn call(&mut self, name: &str, args: &Value) -> ToolResult {
+        let a = A(args);
+        if name == "map_open" {
+            return self.open(&a);
+        }
+        if name == "map_save" {
+            return self.save(&a);
+        }
+        if name == "map_export_map" {
+            return self.export_map(&a);
+        }
+        let sess = self.session_a(&a)?;
+        match name {
+            "map_info" => Ok(vec![Out::Text(info_text(sess))]),
+            "map_view" => view(sess, &a),
+            "map_get_cells" => cells(sess, &a),
+            "map_list_entities" => {
+                let rect = a.rect_opt("rect")?;
+                let block = if rect.is_none() { a.u("block")? } else { None };
+                let f = EntityFilter { rect, block, name: a.str("name").map(String::from), limit: Some(a.u("limit")?.unwrap_or(40).min(500)) };
+                let l = sess.ed.list_entities(&f).map_err(e2s)?;
+                let mut s = format!("{} matching entities (showing {}); id model pos(x,y,z) yaw-quat scale\n", l.total, l.items.len());
+                for e in &l.items {
+                    s += &format!("{} {} ({:.0},{:.0},{:.0}) q({:.2},{:.2},{:.2},{:.2}) s({:.2},{:.2},{:.2}) cell({},{}) block {}\n", e.id, e.model, e.pos[0], e.pos[1], e.pos[2], e.rot[0], e.rot[1], e.rot[2], e.rot[3], e.scale[0], e.scale[1], e.scale[2], (e.pos[0] / CELL).floor(), (e.pos[2] / CELL).floor(), e.block.map_or("-".into(), |b| b.to_string()));
+                }
+                Ok(vec![Out::Text(s)])
+            }
+            "map_move_entity" => {
+                let id = a.req_u("id")?;
+                let op = match (a.vec3("to")?, a.vec3("delta")?) {
+                    (Some(t), None) => MoveOp::To(t),
+                    (None, Some(d)) => MoveOp::Delta(d),
+                    _ => return Err("give exactly one of 'to' [x,y,z] or 'delta' [dx,dy,dz]".into()),
+                };
+                let r = sess.ed.move_entity(id, op).map_err(e2s)?;
+                rep(sess, r)
+            }
+            "map_rotate_entity" => {
+                let r = sess.ed.rotate_entity(a.req_u("id")?, a.f("yaw")?.unwrap_or(0.0), a.f("pitch")?.unwrap_or(0.0), a.f("roll")?.unwrap_or(0.0), a.bool("absolute", false)).map_err(e2s)?;
+                rep(sess, r)
+            }
+            "map_scale_entity" => {
+                let id = a.req_u("id")?;
+                let (f, abs) = match (a.f("factor")?, a.vec3("scale")?) {
+                    (Some(f), None) => ([f; 3], a.bool("absolute", false)),
+                    (None, Some(s)) => (s, a.bool("absolute", true)),
+                    _ => return Err("give exactly one of 'factor' (number) or 'scale' [sx,sy,sz]".into()),
+                };
+                let r = sess.ed.scale_entity(id, f, abs).map_err(e2s)?;
+                rep(sess, r)
+            }
+            "map_clone_entity" => {
+                let r = sess.ed.clone_entity(a.req_u("id")?, a.vec3("offset")?.unwrap_or([100.0, 0.0, 0.0])).map_err(e2s)?;
+                rep(sess, r)
+            }
+            "map_add_entity" => {
+                let rot = match (a.vec("rotation", 4)?, a.f("yaw")?) {
+                    (Some(q), _) => [q[0], q[1], q[2], q[3]],
+                    (None, y) => quat_from_euler_deg(y.unwrap_or(0.0), 0.0, 0.0),
+                };
+                let sc = match (a.vec3("scale")?, a.f("factor")?) {
+                    (Some(s), _) => s,
+                    (None, Some(f)) => [f; 3],
+                    _ => [1.0; 3],
+                };
+                let bounds = match (a.vec3("bounds_min")?, a.vec3("bounds_max")?) {
+                    (Some(l), Some(h)) => Some((l, h)),
+                    _ => None,
+                };
+                let r = sess.ed.add_entity(a.req_str("model")?, a.vec3("pos")?.ok_or("missing 'pos' [x,y,z]")?, rot, sc, bounds).map_err(e2s)?;
+                rep(sess, r)
+            }
+            "map_delete_entity" => {
+                let r = sess.ed.delete_entity(a.req_u("id")?).map_err(e2s)?;
+                rep(sess, r)
+            }
+            "map_set_blocked" => {
+                let rect = a.rect()?;
+                let bit = a.u("bit")?.unwrap_or(1) as u32;
+                let r = sess.ed.set_attr_bit(rect, bit, a.bool("blocked", true)).map_err(e2s)?;
+                rep(sess, r)
+            }
+            "map_set_height" => {
+                let rect = a.rect()?;
+                let op = match (a.f("value")?, a.f("delta")?) {
+                    (Some(v), None) => HeightOp::Set(v),
+                    (None, Some(d)) => HeightOp::Delta(d),
+                    _ => return Err("give exactly one of 'value' or 'delta'".into()),
+                };
+                let r = sess.ed.set_height(rect, op).map_err(e2s)?;
+                rep(sess, r)
+            }
+            "map_flatten" => {
+                let rect = a.rect()?;
+                let t = match a.0.get("target") {
+                    Some(Value::Number(n)) => FlattenTarget::Value(n.as_f64().unwrap() as f32),
+                    Some(Value::String(s)) if s == "average" => FlattenTarget::Average,
+                    None | Some(Value::Null) => FlattenTarget::Average,
+                    _ => return Err("'target' must be a number or \"average\"".into()),
+                };
+                let r = sess.ed.flatten(rect, t).map_err(e2s)?;
+                rep(sess, r)
+            }
+            "map_smooth" => {
+                let rect = a.rect()?;
+                let r = sess.ed.smooth(rect, a.u("radius")?.unwrap_or(1)).map_err(e2s)?;
+                rep(sess, r)
+            }
+            "map_set_face_texture" => {
+                let rect = a.rect()?;
+                let layer = match a.str("layer").unwrap_or("both") {
+                    "base" => Layer::Base,
+                    "detail" => Layer::Detail,
+                    "both" => Layer::Both,
+                    l => return Err(format!("layer '{}' (base|detail|both)", l)),
+                };
+                let r = sess.ed.set_face_texture(rect, a.req_u("texture")? as u32, layer).map_err(e2s)?;
+                rep(sess, r)
+            }
+            "map_list_textures" => {
+                let mut s = String::from("id bytes size fmt base_faces detail_faces\n");
+                for t in sess.ed.list_textures() {
+                    s += &format!("{} {} {}x{} {} {} {}\n", t.id, t.bytes, t.width, t.height, t.format, t.base_faces, t.detail_faces);
+                }
+                Ok(vec![Out::Text(s)])
+            }
+            "map_paint_colormap" => {
+                let rect = a.rect()?;
+                let rgb = parse_colour(a.0.get("color"))?;
+                let r = sess.ed.paint_colormap(rect, rgb, a.f("opacity")?.unwrap_or(1.0)).map_err(e2s)?;
+                rep(sess, r)
+            }
+            "map_copy_colormap" => {
+                let src = a.rect_opt("src").map_err(|e| e.to_string())?.ok_or("missing 'src' [x0,z0,x1,z1]")?;
+                let dst = a.vec("dst", 2)?.ok_or("missing 'dst' [x,z] (top-left cell)")?;
+                let r = sess.ed.copy_colormap(src, dst[0] as i32, dst[1] as i32, a.f("opacity")?.unwrap_or(1.0)).map_err(e2s)?;
+                rep(sess, r)
+            }
+            "map_list_npcs" => {
+                let mut s = String::from("idx name npc_id type tag pos model\n");
+                for n in sess.ed.list_npcs() {
+                    s += &format!("{} {} id={} type={} tag={} ({:.0},{:.0},{:.0}) cell({},{}) {}\n", n.id, n.name, n.npc_id, n.npc_type, n.tag, n.pos[0], n.pos[1], n.pos[2], (n.pos[0] / CELL).floor(), (n.pos[2] / CELL).floor(), n.model);
+                }
+                Ok(vec![Out::Text(s)])
+            }
+            "map_list_warps" => {
+                let w = sess.ed.list_warps();
+                let mut s = format!("{} warps\n", w.len());
+                for x in w {
+                    s += &format!("{} rect {:?} target world {} warp index {}\n", x.id, x.rect, x.target_world, x.warp_index);
+                }
+                Ok(vec![Out::Text(s)])
+            }
+            "map_list_models" => models(sess, &a),
+            "map_undo" => {
+                let r = sess.ed.undo().map_err(e2s)?;
+                Ok(vec![Out::Text(r.summary)])
+            }
+            "map_redo" => {
+                let r = sess.ed.redo().map_err(e2s)?;
+                Ok(vec![Out::Text(r.summary)])
+            }
+            "map_diff" => Ok(vec![Out::Text(sess.ed.diff().text())]),
+            "map_validate" => {
+                let t = match a.str("tmap") {
+                    Some(p) => Some(Tmap::load(p).map_err(e2s)?),
+                    None => None,
+                };
+                let issues = validate(&sess.ed.mcl, t.as_ref(), Some(&sess.orig_bytes));
+                let errs = issues.iter().filter(|i| i.severity == Severity::Error).count();
+                let mut s: String = issues.iter().map(|i| format!("{}\n", i)).collect();
+                s += &format!("{} error(s)", errs);
+                Ok(vec![Out::Text(s)])
+            }
+            _ => Err(format!("unhandled tool {}", name)),
+        }
+    }
+
+    fn open(&mut self, a: &A) -> ToolResult {
+        let p = PathBuf::from(a.req_str("path")?);
+        let raw = std::fs::read(&p).map_err(|e| format!("{}: {}", p.display(), e))?;
+        let mcl = Mcl::parse(&raw).map_err(e2s)?;
+        let mut ed = Editor::new(mcl);
+        // .../Data/Map/world_NN.mcl -> .../Data; the detected client folder is write-protected from now on
+        let detected = settings::detect_data_dir(&p);
+        ed.data_dir = detected.clone().or_else(|| self.cfg.data_dir.clone());
+        if let Some(d) = detected {
+            if !self.cfg.protected_dirs.iter().any(|x| is_under(&d, x) && is_under(x, &d)) {
+                self.cfg.protected_dirs.push(d);
+            }
+        }
+        self.counter += 1;
+        let id = format!("m{}", self.counter);
+        let sess = Session { ed, source: p.clone(), orig_bytes: raw };
+        let mut s = format!("opened {} as session '{}'\n{}", p.display(), id, info_text(&sess));
+        s += &format!("\nmodel data dir: {}", sess.ed.data_dir.as_ref().map_or("not found (add_entity needs bounds for new models)".into(), |d| d.display().to_string()));
+        self.sessions.insert(id.clone(), sess);
+        self.last = Some(id);
+        Ok(vec![Out::Text(s)])
+    }
+
+    fn resolve_out(&self, p: &str) -> PathBuf {
+        let pb = PathBuf::from(p);
+        if pb.is_absolute() { pb } else { self.cfg.workspace.join(pb) }
+    }
+
+    pub fn check_target(&self, out: &Path, protect: &[&Path]) -> Result<(), String> {
+        check_write_target(&self.cfg, out, protect)
+    }
+
+    fn export_map(&mut self, a: &A) -> ToolResult {
+        let args = export::args_from_json(a.0, &self.cfg)?;
+        let cfg = self.cfg.clone();
+        let sess = self.session_a(a)?;
+        let o = export::export_map(&sess.ed.mcl, &sess.source, &args, &cfg, &|_| {})?;
+        Ok(vec![Out::Text(o.summary)])
+    }
+
+    fn save(&mut self, a: &A) -> ToolResult {
+        let out = self.resolve_out(a.req_str("out_path")?);
+        let tmap_base = a.str("tmap_base").map(PathBuf::from);
+        let tmap_out = match (&tmap_base, a.str("tmap_out")) {
+            (Some(b), None) => Some(self.cfg.workspace.join(b.file_name().unwrap_or_default())),
+            (_, Some(o)) => Some(self.resolve_out(o)),
+            (None, None) => None,
+        };
+        if tmap_out.is_some() && tmap_base.is_none() {
+            return Err("'tmap_out' needs 'tmap_base'".into());
+        }
+        let md5_name = a.str("md5_name").map(String::from);
+        let source = self.session_a(a)?.source.clone();
+        let mut protect: Vec<&Path> = vec![&source];
+        if let Some(b) = &tmap_base {
+            protect.push(b);
+        }
+        self.check_target(&out, &protect)?;
+        if let Some(t) = &tmap_out {
+            self.check_target(t, &protect)?;
+            if same_path(t, &out) {
+                return Err("tmap_out equals out_path".into());
+            }
+        }
+        let sess = self.session_a(a)?;
+        let name = md5_name.unwrap_or_else(|| out.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
+        if let Some(parent) = out.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        let bytes = sess.ed.mcl.to_bytes(&name);
+        std::fs::write(&out, &bytes).map_err(|e| format!("{}: {}", out.display(), e))?;
+        let mut s = format!("saved {} ({} bytes)", out.display(), bytes.len());
+        if client_block_md5(&bytes) != client_block_md5(&sess.orig_bytes) {
+            s += "\nWARNING: bytes [40,552) changed: regenerate the client's xdata.enc checksum of this block";
+        } else {
+            s += "\nclient xdata block [40,552) unchanged: xdata.enc stays valid";
+        }
+        let errs = validate(&sess.ed.mcl, None, None).iter().filter(|i| i.severity == Severity::Error).count();
+        s += &format!("\nvalidation errors: {}", errs);
+        if let (Some(b), Some(t)) = (&tmap_base, &tmap_out) {
+            let mut tm = Tmap::load(b).map_err(e2s)?;
+            let before = tm.diff_blocked(&sess.ed.mcl.attr).len();
+            let n = tm.sync_from_attr(&sess.ed.mcl.attr);
+            if let Some(parent) = t.parent() {
+                std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            }
+            tm.save(t).map_err(e2s)?;
+            s += &format!("\nsaved tmap {} (base mismatches {}, dwords written {})", t.display(), before, n);
+        }
+        Ok(vec![Out::Text(s)])
+    }
+}
+
+fn parse_colour(v: Option<&Value>) -> Result<[u8; 3], String> {
+    match v {
+        Some(Value::Array(a)) if a.len() == 3 && a.iter().all(|x| x.as_u64().map_or(false, |n| n <= 255)) => Ok([a[0].as_u64().unwrap() as u8, a[1].as_u64().unwrap() as u8, a[2].as_u64().unwrap() as u8]),
+        Some(Value::String(s)) if s.len() == 7 && s.starts_with('#') => {
+            let h = |i: usize| u8::from_str_radix(&s[i..i + 2], 16).map_err(|_| format!("bad colour '{}'", s));
+            Ok([h(1)?, h(3)?, h(5)?])
+        }
+        _ => Err("'color' must be [r,g,b] (0..255) or \"#rrggbb\"".into()),
+    }
+}
+
+fn info_text(s: &Session) -> String {
+    let m = &s.ed.mcl;
+    let h = &m.header;
+    let (u, r) = s.ed.undo_depth();
+    let d = s.ed.diff();
+    let (mut lo, mut hi) = (f32::MAX, f32::MIN);
+    for v in &m.height {
+        lo = lo.min(*v);
+        hi = hi.max(*v);
+    }
+    let blocked = m.attr.iter().filter(|a| *a & 1 != 0).count();
+    format!(
+        "{}: version 0x{:x}, map index ({},{}), 256x256 cells (25600 units), 64 blocks (block = bx*8+bz, 32x32 cells)\nentities {}, models {}, npcs {}, warps {}, textures {}, stepables {}\nheight {:.1}..{:.1}, blocked cells {} of 65536, fog colour 0x{:08x}\nundo {} / redo {}; {}",
+        s.source.display(), h.version, m.index_x, m.index_z, m.entities.len(), m.stuffs.len(), m.npcs.len(), m.warps.len(), m.textures.len(), m.stepables.len(), lo, hi, blocked, h.fog_color, u, r,
+        if d.is_empty() { "unmodified".to_string() } else { "modified".to_string() }
+    )
+}
+
+fn view(s: &mut Session, a: &A) -> ToolResult {
+    let rect = a.rect_or_block()?.unwrap_or(Rect::new(0, 0, 255, 255));
+    let size = a.u("size")?.unwrap_or(640) as u32;
+    let size = size.min(MAX_VIEW);
+    let kind = a.str("kind").unwrap_or("view");
+    let ov = match a.0.get("overlays") {
+        Some(Value::Array(v)) => v.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(","),
+        Some(Value::String(x)) => x.clone(),
+        _ => "blocked".into(),
+    };
+    let m = &s.ed.mcl;
+    match kind {
+        "view" => {
+            let o = ViewOptions { size, ..Default::default() }.with_overlays(&ov).map_err(e2s)?;
+            let v = render::render_view(m, rect, &o).map_err(e2s)?;
+            let mut t = format!("view cells x {}..{} z {}..{}, {}x{} px ({:.1} px/cell). image x = world X (cell cx), image y = world Z (cell cz); overlays: {}", rect.x0, rect.x1, rect.z0, rect.z1, v.width, v.height, v.px_per_cell, ov);
+            if !v.legend.is_empty() {
+                t += "\nentity markers (colour = model; numbers = entity ids):";
+                for (n, c, k) in &v.legend {
+                    t += &format!("\n  rgb({},{},{}) x{} {}", c[0], c[1], c[2], k, n);
+                }
+            }
+            Ok(vec![Out::Text(t), Out::Image(v.png)])
+        }
+        "heightmap" => {
+            let (p, lo, hi) = render::render_heightmap(m, rect, size).map_err(e2s)?;
+            Ok(vec![Out::Text(format!("heightmap x {}..{} z {}..{}: black {:.1} .. white {:.1}", rect.x0, rect.x1, rect.z0, rect.z1, lo, hi)), Out::Image(p)])
+        }
+        "attr" => {
+            let p = render::render_attr(m, rect, size).map_err(e2s)?;
+            Ok(vec![Out::Text("attr map: green walkable, red blocked 0x01, blue 0x02 no-battle, yellow 0x04 town, orange 0x08/0x10".into()), Out::Image(p)])
+        }
+        k => Err(format!("kind '{}' (view|heightmap|attr)", k)),
+    }
+}
+
+fn cells(s: &mut Session, a: &A) -> ToolResult {
+    let rect = a.rect()?;
+    if rect.width() * rect.height() > 4096 {
+        return Err(format!("rect has {} cells; limit is 4096 (e.g. 64x64)", rect.width() * rect.height()));
+    }
+    let g = s.ed.get_attr(rect).map_err(e2s)?;
+    let m = &s.ed.mcl;
+    let mut t = format!("cells x {}..{} (columns), z {}..{} (rows). # blocked, . open, n no-battle, t town, a attack-flag\n", rect.x0, rect.x1, rect.z0, rect.z1);
+    let mut blocked = 0;
+    for (i, row) in g.iter().enumerate() {
+        t += &format!("{:>3} ", rect.z0 + i as i32);
+        for a in row {
+            let c = if a & 1 != 0 {
+                blocked += 1;
+                '#'
+            } else if a & 0x04 != 0 {
+                't'
+            } else if a & 0x02 != 0 {
+                'n'
+            } else if a & 0x18 != 0 {
+                'a'
+            } else {
+                '.'
+            };
+            t.push(c);
+        }
+        t.push('\n');
+    }
+    let (mut lo, mut hi, mut sum, mut n) = (f32::MAX, f32::MIN, 0.0f64, 0u32);
+    for x in rect.x0..=rect.x1 + 1 {
+        for z in rect.z0..=rect.z1 + 1 {
+            let h = m.hget(x as usize, z as usize);
+            lo = lo.min(h);
+            hi = hi.max(h);
+            sum += h as f64;
+            n += 1;
+        }
+    }
+    t += &format!("blocked {} / {} cells; height min {:.1} max {:.1} avg {:.1} (vertices x {}..{} z {}..{})", blocked, rect.width() * rect.height(), lo, hi, sum / n as f64, rect.x0, rect.x1 + 1, rect.z0, rect.z1 + 1);
+    if let Some(step) = a.u("height_step")? {
+        let step = step.max(1);
+        let cols: Vec<i32> = (rect.x0..=rect.x1 + 1).step_by(step).collect();
+        if cols.len() <= 40 {
+            t += &format!("\nheights every {} vertices (rows z, columns x {:?}):", step, cols);
+            for z in (rect.z0..=rect.z1 + 1).step_by(step) {
+                t += &format!("\n{:>3}:", z);
+                for x in &cols {
+                    t += &format!(" {:.0}", m.hget(*x as usize, z as usize));
+                }
+            }
+        } else {
+            t += "\n(height_step too small for this rect: more than 40 columns)";
+        }
+    }
+    Ok(vec![Out::Text(t)])
+}
+
+fn walk_ebm(dir: &Path, out: &mut Vec<PathBuf>, budget: &mut usize) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    for e in rd.flatten() {
+        if *budget == 0 {
+            return;
+        }
+        *budget -= 1;
+        let p = e.path();
+        if p.is_dir() {
+            walk_ebm(&p, out, budget);
+        } else if p.extension().map_or(false, |x| x.eq_ignore_ascii_case("ebm")) {
+            out.push(p);
+        }
+    }
+}
+
+fn models(s: &mut Session, a: &A) -> ToolResult {
+    let filter = a.str("filter").unwrap_or("").to_lowercase();
+    let m = &s.ed.mcl;
+    let mut counts = vec![0usize; m.stuffs.len()];
+    for e in &m.entities {
+        if let Some(c) = usize::try_from(e.stuff).ok().and_then(|i| counts.get_mut(i)) {
+            *c += 1;
+        }
+    }
+    let mut t = String::from("stuff table: idx name bounds-min bounds-max instances\n");
+    let mut shown = 0;
+    for (i, st) in m.stuffs.iter().enumerate() {
+        let name = cabal_map::mcl::decode_cp949(&st.name);
+        if name.to_lowercase().contains(&filter) {
+            shown += 1;
+            if shown <= 120 {
+                t += &format!("{} {} ({:.0},{:.0},{:.0})..({:.0},{:.0},{:.0}) x{}\n", i, name, st.vmin[0], st.vmin[1], st.vmin[2], st.vmax[0], st.vmax[1], st.vmax[2], counts[i]);
+            }
+        }
+    }
+    t += &format!("{} table entries match{}\n", shown, if shown > 120 { " (first 120 shown)" } else { "" });
+    let dir = a.str("object_dir").map(PathBuf::from).or_else(|| s.ed.data_dir.as_ref().map(|d| d.join("Object")));
+    if let Some(dir) = dir.filter(|d| d.is_dir()) {
+        let base = s.ed.data_dir.clone().filter(|b| dir.starts_with(b)).unwrap_or_else(|| dir.clone());
+        let mut files = Vec::new();
+        let mut budget = 300_000usize;
+        walk_ebm(&dir, &mut files, &mut budget);
+        files.sort();
+        let mut n = 0;
+        let mut list = String::new();
+        for f in &files {
+            let rel = f.strip_prefix(&base).unwrap_or(f).to_string_lossy().replace('/', "\\");
+            if rel.to_lowercase().contains(&filter) {
+                n += 1;
+                if n <= 80 {
+                    let known = m.stuffs.iter().any(|st| cabal_map::mcl::decode_cp949(&st.name).eq_ignore_ascii_case(&rel));
+                    list += &format!("{}{}\n", rel, if known { "  [in table]" } else { "" });
+                }
+            }
+        }
+        t += &format!(".EBM files under {}: {} match{}\n{}", dir.display(), n, if n > 80 { " (first 80 shown)" } else { "" }, list);
+    } else {
+        t += "no object dir found (pass object_dir to list .EBM files)\n";
+    }
+    Ok(vec![Out::Text(t)])
+}
+
+// ---- tool definitions ----------------------------------------------------------------------------------------------
+
+fn tool(name: &str, desc: &str, props: Value, required: &[&str], with_map: bool) -> Value {
+    let mut p = props.as_object().cloned().unwrap_or_default();
+    if with_map {
+        p.insert("map".into(), json!({"type": "string", "description": "session id from map_open (default: the last opened map)"}));
+    }
+    json!({"name": name, "description": desc, "inputSchema": {"type": "object", "properties": p, "required": required}})
+}
+
+fn rect_p() -> Value {
+    json!({"type": "array", "items": {"type": "integer"}, "minItems": 4, "maxItems": 4, "description": "cell rect [x0,z0,x1,z1], inclusive, cells 0..255 (1 cell = 100 world units; image x = X, image y = Z)"})
+}
+
+/// Tool list. `attached` adds the tools that only make sense with the GUI (`map_focus`, `map_select`) and the screenshot option of `map_view`.
+pub fn tool_defs(attached: bool) -> Vec<Value> {
+    let rect = rect_p();
+    let id = json!({"type": "integer", "minimum": 0, "description": "entity id = index in the entity list (see map_list_entities); deleting an entity shifts higher ids down"});
+    let v3 = |d: &str| json!({"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3, "description": d});
+    let mut v = vec![
+        tool("map_open", "Open a .mcl map in memory (the file is never modified). Returns a session id and a summary.", json!({"path": {"type": "string", "description": "path of the .mcl file"}}), &["path"], false),
+        tool("map_info", "Header and counts of the open map: entities, models, NPCs, warps, textures, height range, blocked cells, undo depth.", json!({}), &[], true),
+        tool(
+            "map_view",
+            "Render a top-down PNG of an area so you can see it. Overlays: blocked (red), grid (cell/8/32 lines with coordinates), entities (dots + ids), npcs, warps. kind=heightmap or attr gives those exports instead.",
+            json!({"rect": rect, "block": {"type": "integer", "minimum": 0, "maximum": 63, "description": "32x32-cell block bx*8+bz instead of rect; omit both for the whole map"}, "overlays": {"type": "string", "description": "comma list: blocked,grid,entities,npcs,warps (default blocked)"}, "size": {"type": "integer", "minimum": 16, "maximum": 1280, "description": "longest side in px (default 640)"}, "kind": {"type": "string", "enum": ["view", "heightmap", "attr"]}}),
+            &[],
+            true,
+        ),
+        tool("map_get_cells", "Compact text grid of walkable/blocked cells for a rect (max 4096 cells) plus a height summary; optional coarse height grid.", json!({"rect": rect, "block": {"type": "integer"}, "height_step": {"type": "integer", "minimum": 1, "description": "also print vertex heights every N vertices (max 40 columns)"}}), &[], true),
+        tool("map_list_entities", "List placed model instances, filtered by cell rect, block and/or model name substring.", json!({"rect": rect, "block": {"type": "integer"}, "name": {"type": "string", "description": "case-insensitive substring of the model path"}, "limit": {"type": "integer", "description": "default 40, max 500"}}), &[], true),
+        tool("map_move_entity", "Move an entity. Give 'to' [x,y,z] (world units; y is relative to the terrain) or 'delta' [dx,dy,dz].", json!({"id": id, "to": v3("absolute world position"), "delta": v3("offset")}), &["id"], true),
+        tool("map_rotate_entity", "Rotate an entity by yaw/pitch/roll degrees (yaw about the vertical Y axis; positive direction not verified against the client). Relative unless absolute=true.", json!({"id": id, "yaw": {"type": "number"}, "pitch": {"type": "number"}, "roll": {"type": "number"}, "absolute": {"type": "boolean"}}), &["id"], true),
+        tool("map_scale_entity", "Scale an entity: 'factor' multiplies (uniform), 'scale' [sx,sy,sz] sets absolute values.", json!({"id": id, "factor": {"type": "number"}, "scale": v3("absolute scale"), "absolute": {"type": "boolean"}}), &["id"], true),
+        tool("map_clone_entity", "Duplicate an entity, offset by 'offset' (default [100,0,0]). Returns the new id.", json!({"id": id, "offset": v3("world units")}), &["id"], true),
+        tool("map_add_entity", "Place a model. 'model' is the stuff path (e.g. Object\\boss\\x.EBM); a new table entry is created from the .EBM header when the model is not in the map yet.", json!({"model": {"type": "string"}, "pos": v3("world x,y,z (y relative to terrain)"), "yaw": {"type": "number", "description": "degrees"}, "rotation": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4, "description": "quaternion x,y,z,w instead of yaw"}, "scale": v3("default [1,1,1]"), "factor": {"type": "number"}, "bounds_min": v3("only for models without a readable .EBM"), "bounds_max": v3("see bounds_min")}), &["model", "pos"], true),
+        tool("map_delete_entity", "Delete an entity (higher ids shift down).", json!({"id": id}), &["id"], true),
+        tool("map_set_blocked", "Block or unblock cells (attribute bit 0x01; other bits via 'bit': 2 no-battle, 4 town, 8 low attack, 16 high attack). The server tmap needs map_save with tmap_base.", json!({"rect": rect, "block": {"type": "integer"}, "blocked": {"type": "boolean", "description": "default true"}, "bit": {"type": "integer", "description": "single bit, default 1"}}), &[], true),
+        tool("map_set_height", "Set ('value') or raise ('delta') terrain height on the vertices of the rect (cells x0..x1+1); terrain mesh vertices follow.", json!({"rect": rect, "block": {"type": "integer"}, "value": {"type": "number"}, "delta": {"type": "number"}}), &[], true),
+        tool("map_flatten", "Flatten terrain in a rect to a height or to its average.", json!({"rect": rect, "block": {"type": "integer"}, "target": {"description": "number or \"average\" (default)"}}), &[], true),
+        tool("map_smooth", "Box-blur terrain heights in a rect (radius 1..16 vertices).", json!({"rect": rect, "block": {"type": "integer"}, "radius": {"type": "integer", "minimum": 1, "maximum": 16}}), &[], true),
+        tool("map_list_textures", "Terrain texture table: id, size, format and how many faces use each (base layer / detail layer).", json!({}), &[], true),
+        tool("map_set_face_texture", "Set the terrain texture of all faces in a cell rect. layer: base (covers every cell), detail (sparse overlay), both.", json!({"rect": rect, "block": {"type": "integer"}, "texture": {"type": "integer"}, "layer": {"type": "string", "enum": ["base", "detail", "both"]}}), &["texture"], true),
+        tool("map_paint_colormap", "Paint the baked colour/light map over a cell rect (8 px per cell). Only the touched 4x4 DXT blocks are re-encoded.", json!({"rect": rect, "block": {"type": "integer"}, "color": {"description": "[r,g,b] or \"#rrggbb\""}, "opacity": {"type": "number", "minimum": 0, "maximum": 1}}), &["color"], true),
+        tool("map_copy_colormap", "Copy the colour map of 'src' rect to the same-size area whose top-left cell is 'dst' [x,z]; opacity blends.", json!({"src": rect, "dst": {"type": "array", "items": {"type": "integer"}, "minItems": 2, "maxItems": 2}, "opacity": {"type": "number"}}), &["src", "dst"], true),
+        tool("map_list_npcs", "List NPC markers (name, npc_id, type, position).", json!({}), &[], true),
+        tool("map_list_warps", "List warp rectangles (the shipped maps have none; RECT units unverified).", json!({}), &[], true),
+        tool("map_list_models", "Model table of the map (with instance counts) and optionally the .EBM files under an Object directory (default: found next to the opened map).", json!({"filter": {"type": "string"}, "object_dir": {"type": "string"}}), &[], true),
+        tool("map_undo", "Undo the last edit (16 steps).", json!({}), &[], true),
+        tool("map_redo", "Redo an undone edit.", json!({}), &[], true),
+        tool("map_diff", "Summary of all changes against the file as opened.", json!({}), &[], true),
+        tool("map_validate", "Structural checks (counts, indices, mesh/height consistency, optional tmap comparison, client xdata block).", json!({"tmap": {"type": "string", "description": "path of a server worldN-tmap.bin to compare"}}), &[], true),
+        tool(
+            "map_save",
+            "Write the edited map to a new file (relative paths resolve against the workspace). Refuses the opened file, the game Data folder and configured protected folders unless the server runs with --allow-overwrite. With tmap_base the matching server tmap is written too.",
+            json!({"out_path": {"type": "string"}, "tmap_base": {"type": "string", "description": "existing worldN-tmap.bin to patch"}, "tmap_out": {"type": "string", "description": "default: workspace/<base file name>"}, "md5_name": {"type": "string", "description": "file name used in the header md5 field (default: out_path file name)"}}),
+            &["out_path"],
+            true,
+        ),
+        tool(
+            "map_export_map",
+            "Convert the CURRENT in-memory map (including unsaved edits) to the original map editor's source format: writes world_NN.map/.m/.ms/.msr, new textures (w<NN>_*.bmp) under MapTexture and conversion-report.txt, then runs the offline open check. Never overwrites existing files unless overwrite=true; protected folders are refused. Optional texture library / sample maps / original-editor Data folder come from the arguments or the user configuration; without them all textures are written out of the map.",
+            json!({
+                "out_dir": {"type": "string", "description": "folder for the .map/.m/.ms/.msr files (relative: workspace); textures go to <out_dir>/MapTexture unless data_dir is given"},
+                "textures_dir": {"type": "string", "description": "texture library to match against (default: configured map_texture_dir, optional)"},
+                "samples_dir": {"type": "string", "description": "folder of real .map files that supply CoordSize/SoundType per texture (default: configured map_samples_dir, optional; scanned once, cached)"},
+                "data_dir": {"type": "string", "description": "Original-editor workspace Data folder: new textures go to <data_dir>/MapTexture (not if protected), out_dir defaults to <data_dir>/Map (else <workspace>/map_export), the open check reads it"},
+                "keep_shop": {"type": "boolean", "description": "keep the runtime-only special shop NPC (default false)"},
+                "overwrite": {"type": "boolean", "description": "replace existing files with different content (default false)"},
+                "world": {"type": "integer", "description": "world number when the file is not named world_NN.mcl"}
+            }),
+            &[],
+            true,
+        ),
+    ];
+    if attached {
+        for t in v.iter_mut() {
+            if t["name"] == "map_view" {
+                t["inputSchema"]["properties"]["screenshot"] = json!({"type": "boolean", "description": "true: return the editor window's actual 2D viewport (what the user sees) instead of a rendered preview"});
+            }
+        }
+        v.push(tool("map_focus", "Scroll/zoom the user's editor view to a cell rect, or to an entity (the entity is also selected). Only available while attached to the GUI.", json!({"rect": rect, "entity": id}), &[], true));
+        v.push(tool("map_select", "Select an entity in the user's editor (shows it in the properties panel). Only available while attached to the GUI.", json!({"entity": id}), &["entity"], true));
+    }
+    v
+}
+
+pub mod endpoint;
