@@ -1,0 +1,15 @@
+[package]
+name = "cabal-map-bake"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Shadow / lightmap baker for CABAL .mcl maps"
+
+[dependencies]
+cabal-map = { path = "../cabal-map" }
+cabal-ebm = { path = "../cabal-ebm" }
+png = "0.17"
+
+[dev-dependencies]
+cabal-mapfile = { path = "../cabal-mapfile" }

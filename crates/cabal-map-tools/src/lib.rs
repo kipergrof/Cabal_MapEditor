@@ -10,6 +10,7 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 
+pub mod bake;
 pub mod export;
 pub mod problems;
 pub mod server;
@@ -45,6 +46,7 @@ pub struct Session {
     pub orig_bytes: Vec<u8>,
     /// Server spawns/NPCs/warps of this map's world, loaded on demand (see `server`).
     pub server: Option<cabal_server_data::ServerWorld>,
+    pub bake: cabal_map_bake::apply::BakeHistory,
 }
 
 pub struct Sessions {
@@ -297,6 +299,7 @@ impl Sessions {
         if name == "map_view" {
             server::preload_overlays(self, &a);
         }
+        let cfg = self.cfg.clone();
         let sess = self.session_a(&a)?;
         match name {
             "map_info" => Ok(vec![Out::Text(info_text(sess))]),
@@ -526,6 +529,7 @@ impl Sessions {
                 Ok(vec![Out::Text(s)])
             }
             "map_list_models" => models(sess, &a),
+            "map_bake_shadows" => bake::run(sess, &cfg, args),
             "map_undo" => {
                 let r = sess.ed.undo().map_err(e2s)?;
                 Ok(vec![Out::Text(r.summary)])
@@ -570,7 +574,7 @@ impl Sessions {
         }
         self.counter += 1;
         let id = format!("m{}", self.counter);
-        let sess = Session { ed, source: p.clone(), orig_bytes: raw, server: None };
+        let sess = Session { ed, source: p.clone(), orig_bytes: raw, server: None, bake: Default::default() };
         let mut s = format!("opened {} as session '{}'\n{}", p.display(), id, info_text(&sess));
         s += &format!("\nmodel data dir: {}", sess.ed.data_dir.as_ref().map_or("not found (add_entity needs bounds for new models)".into(), |d| d.display().to_string()));
         self.sessions.insert(id.clone(), sess);
@@ -855,7 +859,7 @@ fn models(s: &mut Session, a: &A) -> ToolResult {
 
 // ---- tool definitions ----------------------------------------------------------------------------------------------
 
-fn tool(name: &str, desc: &str, props: Value, required: &[&str], with_map: bool) -> Value {
+pub(crate) fn tool(name: &str, desc: &str, props: Value, required: &[&str], with_map: bool) -> Value {
     let mut p = props.as_object().cloned().unwrap_or_default();
     if with_map {
         p.insert("map".into(), json!({"type": "string", "description": "session id from map_open (default: the last opened map)"}));
@@ -905,6 +909,7 @@ pub fn tool_defs(attached: bool) -> Vec<Value> {
         tool("map_set_face_texture", "Set the terrain texture of all faces in a cell rect. layer: base (covers every cell), detail (sparse overlay), both.", json!({"rect": rect, "block": {"type": "integer"}, "texture": {"type": "integer"}, "layer": {"type": "string", "enum": ["base", "detail", "both"]}}), &["texture"], true),
         tool("map_paint_colormap", "Paint the baked colour/light map over a cell rect (8 px per cell). Only the touched 4x4 DXT blocks are re-encoded.", json!({"rect": rect, "block": {"type": "integer"}, "color": {"description": "[r,g,b] or \"#rrggbb\""}, "opacity": {"type": "number", "minimum": 0, "maximum": 1}}), &["color"], true),
         tool("map_copy_colormap", "Copy the colour map of 'src' rect to the same-size area whose top-left cell is 'dst' [x,z]; opacity blends.", json!({"src": rect, "dst": {"type": "array", "items": {"type": "integer"}, "minItems": 2, "maxItems": 2}, "opacity": {"type": "number"}}), &["src", "dst"], true),
+        bake::tool_def(),
         tool("map_list_npcs", "List NPC markers (name, npc_id, type, position).", json!({}), &[], true),
         tool("map_list_warps", "List warp rectangles (the shipped maps have none; RECT units unverified).", json!({}), &[], true),
         tool("map_list_models", "Model table of the map (with instance counts) and optionally the .EBM files under an Object directory (default: found next to the opened map).", json!({"filter": {"type": "string"}, "object_dir": {"type": "string"}}), &[], true),

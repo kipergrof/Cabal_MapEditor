@@ -20,6 +20,8 @@ pub struct SelfTest {
     eid: usize,
     link_rx: Option<Receiver<Result<String, String>>>,
     export_rx: Option<Receiver<Value>>,
+    bake_before: Option<Vec<Vec<u8>>>,
+    bake_depth: usize,
     shots: Vec<crate::Shot>,
     shot_i: usize,
     bench: bool,
@@ -36,7 +38,7 @@ pub struct SelfTest {
 impl SelfTest {
     pub fn new(out: PathBuf, shots: Vec<crate::Shot>, bench: bool) -> SelfTest {
         let step = if shots.is_empty() && !bench { 0 } else { 100 };
-        SelfTest { out, step, wait: 0, fails: Vec::new(), t0: Instant::now(), cell: (128, 128), eid: 0, link_rx: None, export_rx: None, shots, shot_i: 0, bench, bench_stage: 0, phase_frames: 0, quiet: 0, phase_t: Instant::now(), acc: (0, 0.0, 0.0, 0.0, Instant::now()), bench_lines: Vec::new(), floor_probe: None }
+        SelfTest { out, step, wait: 0, fails: Vec::new(), t0: Instant::now(), cell: (128, 128), eid: 0, link_rx: None, export_rx: None, bake_before: None, bake_depth: 0, shots, shot_i: 0, bench, bench_stage: 0, phase_frames: 0, quiet: 0, phase_t: Instant::now(), acc: (0, 0.0, 0.0, 0.0, Instant::now()), bench_lines: Vec::new(), floor_probe: None }
     }
 }
 
@@ -529,6 +531,39 @@ impl App {
                     self.st_check(v["isError"] == false && t.contains("0 file(s) written") && t.contains("open check: 0 error(s)"), &format!("map_export_map over the job queue: {}", t.lines().nth(1).unwrap_or(&t)));
                     self.export.result = None;
                     self.st().step = 16;
+                }
+            }
+            16 => {
+                // Bake dialog through the same job path as the button: small rect, new sun, one undo step
+                self.bake_dialog_open();
+                if let Some(d) = self.bake.dlg.as_mut() {
+                    d.scope_kind = 2;
+                    d.rect_text = "100,100,140,140".into();
+                    d.sun_from_map = false;
+                    d.req.params.sun = [0.6, -0.5, 0.3];
+                    d.req.params.ambient = 0.3;
+                }
+                let h = self.doc.as_ref().unwrap().mcl().color_maps.clone();
+                self.st().bake_before = Some(h);
+                self.st().bake_depth = self.doc.as_ref().unwrap().ed().undo_depth().0;
+                self.bake_start(ctx, true);
+                self.st_check(self.bake.running.is_some(), "bake started on a worker thread");
+                self.st().step = 17;
+            }
+            17 => {
+                if self.bake.running.is_none() {
+                    let cur = self.doc.as_ref().unwrap().mcl().color_maps.clone();
+                    let changed = self.st().bake_before.as_ref().map_or(false, |b| *b != cur);
+                    let depth = self.doc.as_ref().unwrap().ed().undo_depth().0;
+                    let d0 = self.st().bake_depth;
+                    let msg = self.bake.msg.clone();
+                    self.st_check(changed && depth == d0 + 1, &format!("bake changed the colour map in one undo step ({:?})", msg));
+                    self.undo();
+                    let back = self.doc.as_ref().unwrap().mcl().color_maps.clone();
+                    let same = self.st().bake_before.as_ref().map_or(false, |b| *b == back);
+                    self.st_check(same, "one undo restores the colour map");
+                    self.bake.dlg = None;
+                    self.st().step = 18;
                 }
             }
             _ => {

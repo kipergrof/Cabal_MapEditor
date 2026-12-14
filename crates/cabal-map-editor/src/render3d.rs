@@ -128,7 +128,8 @@ fn grid_line(cell: vec2<f32>, fw: vec2<f32>, period: f32, width_px: f32) -> f32 
   } else if (g.flags.z < 0.5 && valid) {
     // the client combines tile and colour map with D3DTOP_ADDSIGNED: tile + (map - 0.5)
     base = clamp(mix(t1, t2, i.alpha) + cm - vec3<f32>(0.5), vec3<f32>(0.0), vec3<f32>(1.0));
-    shade = 0.8 + 0.3 * max(dot(normalize(i.nrm), g.light.xyz), 0.0);
+    // the colour map already carries the baked slope light and shadows: no second shading
+    shade = 1.0;
   }
   var c = base * shade;
   let cell = i.wp.xz / 100.0;

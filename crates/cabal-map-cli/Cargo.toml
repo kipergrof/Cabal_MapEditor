@@ -15,3 +15,4 @@ cabal-map = { path = "../cabal-map" }
 cabal-map-tools = { path = "../cabal-map-tools" }
 cabal-server-data = { path = "../cabal-server-data" }
 serde_json = "1"
+cabal-map-bake = { path = "../cabal-map-bake" }

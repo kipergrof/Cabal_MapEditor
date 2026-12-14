@@ -8,6 +8,7 @@ authors.workspace = true
 
 [dev-dependencies]
 serde_json = "1"
+cabal-ebm = { path = "../cabal-ebm" }
 
 [dependencies]
 cabal-map = { path = "../cabal-map" }
@@ -19,3 +20,4 @@ toml = "0.8"
 dirs = "5"
 cabal-mapfile = { path = "../cabal-mapfile" }
 cabal-server-data = { path = "../cabal-server-data" }
+cabal-map-bake = { path = "../cabal-map-bake" }

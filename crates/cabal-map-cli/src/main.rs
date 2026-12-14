@@ -1,4 +1,5 @@
 //! `cabal-map` CLI: headless inspection/conversion of CABAL `.mcl` maps plus the MCP server (`cabal-map mcp`).
+mod bake;
 mod mcp;
 mod spawns;
 
@@ -22,6 +23,7 @@ const USAGE: &str = "cabal-map <command>
   export-tmap <mcl> --base <tmap> -o <out>
   to-map <mcl> [--out <dir>] [--data <original-editor Data dir>] [--textures <dir>] [--samples <dir>] [--keep-shop] [--overwrite] [--world N]
   mcp [--attach | --headless] [--allow-overwrite]
+  bake <mcl> -o <out.mcl> [--before <old.mcl>] [--mode relight|full] [--scope changes|whole|rect|entities] [--dry-run] [--preview out.png] ...   (cabal-map bake --help)
   settings                       print the effective settings and the config file location
 
 Shared flags (override the environment and the config file): --workspace <dir>, --data-dir <client Data dir>,
@@ -103,6 +105,11 @@ fn main() -> ExitCode {
         "spawns" => spawns::run(rest),
         "export-tmap" => cmd_export_tmap(rest),
         "to-map" => cmd_to_map(rest),
+        "bake" if rest.iter().any(|a| a == "--help") => {
+            println!("{}", bake::USAGE);
+            Ok(true)
+        }
+        "bake" => bake::run(rest, |r, f| { let a = Args::parse(r, f); (a.pos, a.opts) }, |o| settings_from(&Args { pos: Vec::new(), opts: o.to_vec() })),
         "settings" => {
             let a = Args::parse(rest, &[]);
             let st = settings_from(&a);

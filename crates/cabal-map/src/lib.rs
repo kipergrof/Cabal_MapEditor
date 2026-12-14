@@ -6,6 +6,7 @@ pub mod fixes;
 pub mod font;
 pub mod ground;
 pub mod mcl;
+pub mod place;
 pub mod render;
 pub mod testdata;
 pub mod tmap;

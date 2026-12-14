@@ -37,16 +37,7 @@ pub fn model_colour(name: &str) -> [u8; 3] {
     [90 + (h & 0x7F) as u8 + 38, 90 + ((h >> 8) & 0x7F) as u8 + 38, 90 + ((h >> 16) & 0x7F) as u8 + 38]
 }
 
-/// Rotates v by quaternion q = (x, y, z, w).
-pub fn rotate(q: [f32; 4], v: [f32; 3]) -> [f32; 3] {
-    let (x, y, z, w) = (q[0], q[1], q[2], q[3]);
-    let t = [2.0 * (y * v[2] - z * v[1]), 2.0 * (z * v[0] - x * v[2]), 2.0 * (x * v[1] - y * v[0])];
-    [
-        v[0] + w * t[0] + (y * t[2] - z * t[1]),
-        v[1] + w * t[1] + (z * t[0] - x * t[2]),
-        v[2] + w * t[2] + (x * t[1] - y * t[0]),
-    ]
-}
+pub use cabal_map::place::rotate;
 
 /// Yaw about Y in degrees (matches `quat_from_euler_deg` for pure yaw).
 pub fn yaw_deg(q: [f32; 4]) -> f32 {

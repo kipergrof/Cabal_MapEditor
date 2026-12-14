@@ -10,6 +10,9 @@
 - Editor: Problems panel (grouped, filterable, click to focus and mark in 3D/2D/minimap), status-bar badge, automatic check before Save As with a "Save anyway / Show problems / Cancel" dialog, undoable quick fixes (delete entities, remove unused models, snap to ground). `--problems-shot` self-test option.
 - MCP `map_fix` (quick fix by finding code); with server data loaded the check adds `server-spawn-outside-map` and `server-spawn-blocked`, reusing the server crate's own checks.
 - Calibration on all original maps (31 maps of a 2011-era client, 98 maps of an EP39 client): 0 errors. Findings per code, total (maps affected): `entity-outside-map` info 520 (18) / 1131 (54), `model-unused` info 562 (26) / 1769 (87), `npc-on-blocked` info 162 (23) / 356 (53), `walk-island` info 67 (11) / 197 (52), `walk-steep` info 36 (10) / 177 (42), `warp-on-blocked` info 0 / 6, `entity-duplicate` warning 24 (3) / 25 (4), `entity-floating` warning 0 / 117 (8), `entity-buried` warning 0 / 141 (11), `model-missing` warning 1 / 15, `model-broken` 0 / 1, `npc-outside-map` 1 / 4.
+- Shadow baking: new `cabal-map-bake` crate (BVH ray caster, light model calibrated on 16 original lightmaps), Tools > Bake shadows... dialog with preview overlay and progress, MCP tool `map_bake_shadows`, `cabal-map bake`. Relight delta and full bake modes, scopes whole / rect / entity / changes, one undo step, only touched DXT blocks re-encoded. See `docs/lightmap-bake.md`.
+- Placement math (`rotate`, `client_height`, `place_point`) moved to `cabal_map::place` so viewport and baker share it.
+- 3D textured ground is no longer shaded a second time (the colour map already carries the light); `--self-test` also runs a small Bake dialog rect bake and its undo.
 
 ## 0.2.0
 

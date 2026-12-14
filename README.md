@@ -16,8 +16,8 @@ A 3D map editor for CABAL Online. It opens the game's `.mcl` map files, shows th
 
 ### Not supported
 
-- Animation and skinning (models are drawn in bind pose), water reflection/bump/texture (water is a flat translucent tinted surface, see below), particles/effects, glass, flocks, lightmap stage, fog and shadows. Such objects are hidden or drawn as plain boxes (a layer toggle).
-- Lightmap baking (colour maps are edited directly).
+- Animation and skinning (models are drawn in bind pose), water reflection/bump/texture (water is a flat translucent tinted surface, see below), particles/effects, glass, flocks, lightmap stage and fog. Such objects are hidden or drawn as plain boxes (a layer toggle).
+- Shadows are not drawn in the viewport; they can be baked into the colour maps (see "Baking shadows"). The baker is verified against original lightmaps, not in the game.
 - Importing `.map` files (export only).
 - Anything that is not Windows x64 has not been built or tested.
 
@@ -87,6 +87,15 @@ With a server Data folder configured (`server_data_dir`), the editor loads the t
 - **Server warps**: cyan diamonds at the arrival cells that land in this world (rows of `Warp.scp`).
 
 The world number comes from the map file name (`world_NN.mcl`); the Server tab (right panel) can override it. With the Select tool, click a marker or rectangle (model objects keep click priority over the large spawn rectangles) and drag it to another cell; the Server tab edits species, rectangle, respawn interval and the other fields, adds (button, then click the map), duplicates and deletes spawns, lists the checks (blocked cells, outside the map, unknown species) and saves. Server edits have their own undo stack: Ctrl+Z / Ctrl+Y act on it while the Server tab is shown. **Save to workspace** writes only the changed files, formatting preserved byte for byte, to `<workspace>\server_data\` (`Data_World\...`, `Warp.scp`), never into the server Data folder. `Warp.scp` is shared by all worlds. Format notes: `docs/server-data-format.md`.
+
+## Baking shadows
+
+The colour maps store colour x light merged, so moving objects or editing terrain leaves the old lighting behind. **Tools > Bake shadows...** (also MCP `map_bake_shadows` and `cabal-map bake`) recomputes the light (sun from the map, slope shading, terrain and model shadows) and applies it as one undo step:
+
+- **Relight delta**: current colour x new light / old light, for "I moved a tree"; scope *Changes* finds the affected area itself. The old light is the map as loaded or as last baked.
+- **Full bake**: unlit colour x light, when you have the unlit colour (an original `.map` or a 2048 x 2048 PNG).
+
+Limits: the original maps contain slope shading and terrain shadows but no object shadows, so a first bake *adds* model shadows; the unlit colour is not in an `.mcl`, so relight cannot restore detail crushed by an old shadow; DXT1 re-encoding is lossy (only touched 4x4 blocks are re-encoded); the material ambient/diffuse are not stored (defaults 0.16 / 0.80). Details, calibration against 16 original lightmaps and performance (a heavy map bakes in about 5 s): `docs/lightmap-bake.md`.
 
 ## Saving and exporting
 
@@ -203,6 +212,7 @@ The GUI's control endpoint is newline-delimited JSON on `127.0.0.1` only (defaul
     cabal-map spawns --world N [--map <mcl>] [--species S] [--rect x0,z0,x1,z1] [--limit N]
     cabal-map export-tmap <mcl> --base <tmap> -o <out>
     cabal-map to-map <mcl> [--out <dir>] [--data <original-editor Data dir>] [--keep-shop] [--overwrite]
+    cabal-map bake <mcl> -o <out.mcl> [--before <old.mcl>] [--mode relight|full] [--scope changes|whole|rect|entities] [--dry-run] [--preview out.png] ...   (cabal-map bake --help)
     cabal-map mcp [--attach | --headless] [--allow-overwrite]
     cabal-map settings
 
@@ -232,7 +242,7 @@ Opens a real window, drives the tool code paths, the control endpoint, saving an
     cargo test --release --jobs 8                       # synthetic fixtures, no game files needed
     scripts\test-with-data.ps1 -Data <client Data> [-Samples <original .map folder>] [-Textures <texture library>]
 
-Format notes: `docs/mcl-format.md`, `docs/ebm-format.md`, `docs/map-format.md`, `docs/server-data-format.md`. The server-data tests that read real files need `CABAL_SERVER_DATA` (and `CABAL_DATA` for the map alignment check); without them they print `skipped` and pass. See `CONTRIBUTING.md` and `CHANGELOG.md`.
+Format notes: `docs/mcl-format.md`, `docs/ebm-format.md`, `docs/map-format.md`, `docs/server-data-format.md`, `docs/lightmap-bake.md`. The server-data tests that read real files need `CABAL_SERVER_DATA` (and `CABAL_DATA` for the map alignment check); without them they print `skipped` and pass. See `CONTRIBUTING.md` and `CHANGELOG.md`.
 
 ## License
 

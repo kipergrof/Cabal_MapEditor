@@ -1,5 +1,6 @@
 //! CABAL map editor GUI: 2D/3D `.mcl` editing plus the live MCP control endpoint.
 mod app;
+mod bake_ui;
 mod brush;
 mod canvas;
 mod control;

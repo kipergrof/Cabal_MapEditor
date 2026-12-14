@@ -206,10 +206,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "cabal-map-bake"
+version = "0.2.0"
+dependencies = [
+ "cabal-ebm",
+ "cabal-map",
+ "cabal-mapfile",
+ "png 0.17.16",
+]
+
+[[package]]
 name = "cabal-map-cli"
 version = "0.2.0"
 dependencies = [
  "cabal-map",
+ "cabal-map-bake",
  "cabal-map-tools",
  "cabal-server-data",
  "serde_json",
@@ -222,6 +233,7 @@ dependencies = [
  "bytemuck",
  "cabal-ebm",
  "cabal-map",
+ "cabal-map-bake",
  "cabal-map-tools",
  "cabal-server-data",
  "eframe",
@@ -237,6 +249,7 @@ dependencies = [
  "base64",
  "cabal-ebm",
  "cabal-map",
+ "cabal-map-bake",
  "cabal-mapfile",
  "cabal-server-data",
  "dirs",

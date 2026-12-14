@@ -152,6 +152,7 @@ pub struct App {
     pub settings: Settings,
     pub settings_dlg: Option<crate::settings_ui::Draft>,
     pub problems: crate::problems::ProblemsState,
+    pub bake: crate::bake_ui::BakeUi,
 }
 
 fn recent_file() -> PathBuf {
@@ -268,6 +269,7 @@ impl App {
             settings,
             settings_dlg: None,
             problems: Default::default(),
+            bake: Default::default(),
         };
         if first_run && !o.test_mode && o.self_test.is_none() && o.file.is_none() {
             app.settings_open(true);
@@ -840,6 +842,12 @@ impl App {
                     self.delete_selected();
                 }
             });
+            ui.menu_button("Tools", |ui| {
+                if ui.add_enabled(self.doc.is_some(), egui::Button::new("Bake shadows...")).on_hover_text("re-light the colour maps after moving objects or editing terrain").clicked() {
+                    ui.close();
+                    self.bake_dialog_open();
+                }
+            });
             ui.menu_button("View", |ui| {
                 if ui.button("Fit whole map  (Home)").clicked() {
                     ui.close();
@@ -1408,6 +1416,7 @@ impl eframe::App for App {
             d.refresh(&ctx);
         }
         self.export_ui(&ctx);
+        self.bake_ui(&ctx);
         self.settings_ui(&ctx);
         self.problems_save_dialog(&ctx);
         self.selftest_tick(&ctx);

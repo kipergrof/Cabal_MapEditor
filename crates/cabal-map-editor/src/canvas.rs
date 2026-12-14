@@ -156,6 +156,7 @@ impl App {
                 painter.image(t.id(), map_rect, full_uv, Color32::from_white_alpha(120));
             }
         }
+        self.bake_overlay_draw(painter);
         if self.layers.blocked {
             if let Some(t) = &doc.attr_tex {
                 painter.image(t.id(), map_rect, full_uv, Color32::WHITE);

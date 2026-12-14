@@ -841,6 +841,27 @@ impl Editor {
         Ok(out)
     }
 
+    /// Runs `f` on the map as one undo step (dropped again when `f` fails or reports 0 changes). Used by bulk
+    /// operations that live outside this crate (shadow baking).
+    pub fn modify(&mut self, what: &str, f: impl FnOnce(&mut Mcl) -> Result<usize>) -> Result<Report> {
+        let nested = self.in_stroke;
+        self.begin();
+        match f(&mut self.mcl) {
+            Ok(n) => {
+                if n == 0 && !nested {
+                    self.undo_stack.pop();
+                }
+                report(n, what.to_string())
+            }
+            Err(e) => {
+                if !nested {
+                    self.undo_stack.pop();
+                }
+                Err(e)
+            }
+        }
+    }
+
     /// Writes pixels into the cell rect; only the touched 4x4 DXT blocks are re-encoded.
     fn write_colormap(&mut self, rect: Rect, pix: &Image) -> Result<usize> {
         let mut cache: HashMap<usize, (Image, [usize; 4])> = HashMap::new();
