@@ -226,7 +226,7 @@ impl Editor {
         self.begin();
     }
 
-    fn begin(&mut self) {
+    pub(crate) fn begin(&mut self) {
         if self.in_stroke {
             return;
         }

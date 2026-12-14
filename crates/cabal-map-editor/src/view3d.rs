@@ -677,6 +677,7 @@ impl App {
         if let Some(e) = self.selected.and_then(|i| m.entities.get(i)) {
             box_lines(&mut top, m, e, [1.0, 0.9, 0.2, 1.0]);
         }
+        self.problem_marker_lines(m, &mut top);
         if let Some(e) = pick.and_then(|i| m.entities.get(i)).filter(|_| t == Tool::Select) {
             box_lines(&mut top, m, e, [1.0, 1.0, 1.0, 0.9]);
         }

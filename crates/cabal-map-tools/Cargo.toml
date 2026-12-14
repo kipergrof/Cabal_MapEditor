@@ -11,6 +11,7 @@ serde_json = "1"
 
 [dependencies]
 cabal-map = { path = "../cabal-map" }
+cabal-ebm = { path = "../cabal-ebm" }
 serde_json = "1"
 base64 = "0.22"
 serde = { version = "1", features = ["derive"] }

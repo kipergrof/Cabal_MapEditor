@@ -2,6 +2,7 @@
 pub mod billboard;
 pub mod obj;
 pub mod parse;
+pub mod probe;
 pub mod raster;
 pub mod testdata;
 pub mod tex;

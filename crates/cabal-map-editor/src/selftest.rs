@@ -162,6 +162,9 @@ impl App {
             return;
         }
         ctx.request_repaint();
+        if self.problems_shot_tick(ctx) {
+            return;
+        }
         if self.st().wait > 0 {
             self.st().wait -= 1;
             return;

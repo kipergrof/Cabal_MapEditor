@@ -235,6 +235,7 @@ name = "cabal-map-tools"
 version = "0.2.0"
 dependencies = [
  "base64",
+ "cabal-ebm",
  "cabal-map",
  "cabal-mapfile",
  "cabal-server-data",

@@ -11,6 +11,7 @@ mod settings_ui;
 mod util;
 mod view3d;
 mod models;
+mod problems;
 mod render3d;
 mod xform;
 mod water_gpu;
@@ -48,13 +49,14 @@ pub struct Opts {
     pub server_data: Option<PathBuf>,
     pub world: Option<u32>,
     pub self_test: Option<(PathBuf, PathBuf)>,
+    pub problems_shot: bool,
 }
 
-const USAGE: &str = "cabal-map-editor [file.mcl] [--port N] [--workspace DIR] [--data-dir DIR] [--server-data DIR] [--world N] [--no-control] [--no-ai-edits] [--ground textured|colour|flat]\n  cabal-map-editor --self-test <file.mcl> --out <dir>\n  (--test-mode: off-screen window, accepts the `shutdown` control request)";
+const USAGE: &str = "cabal-map-editor [file.mcl] [--port N] [--workspace DIR] [--data-dir DIR] [--server-data DIR] [--world N] [--no-control] [--no-ai-edits] [--ground textured|colour|flat]\n  cabal-map-editor --self-test <file.mcl> --out <dir> [--problems-shot]\n  (--test-mode: off-screen window, accepts the `shutdown` control request)";
 
 fn parse_args() -> Result<Opts, String> {
     let raw: Vec<String> = std::env::args().skip(1).collect();
-    let mut o = Opts { shots: Vec::new(), bench: false, ground: None, align: None, file: None, port: cabal_map_tools::endpoint::DEFAULT_PORT, no_control: false, test_mode: false, no_ai_edits: false, workspace: None, data_dir: None, server_data: None, world: None, self_test: None };
+    let mut o = Opts { shots: Vec::new(), bench: false, ground: None, align: None, file: None, port: cabal_map_tools::endpoint::DEFAULT_PORT, no_control: false, test_mode: false, no_ai_edits: false, workspace: None, data_dir: None, server_data: None, world: None, self_test: None, problems_shot: false };
     let (mut st, mut out) = (None, None);
     let mut clean = false;
     let mut i = 0;
@@ -75,6 +77,7 @@ fn parse_args() -> Result<Opts, String> {
             "--test-mode" => o.test_mode = true,
             "--bench" => o.bench = true,
             "--ground" => o.ground = Some(val(&mut i)?),
+            "--problems-shot" => o.problems_shot = true,
             "--shot" => {
                 let v = val(&mut i)?;
                 let p: Vec<&str> = v.split(',').collect();
@@ -118,7 +121,7 @@ fn main() {
     }
     if opts.self_test.is_some() {
         // hard watchdog: a stuck window must not hang the caller
-        let secs = 40 + 45 * (opts.shots.len() as u64 + opts.bench as u64 * 2);
+        let secs = 40 + 45 * (opts.shots.len() as u64 + opts.bench as u64 * 2 + opts.problems_shot as u64 * 2);
         std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_secs(secs));
             println!("SELFTEST FAIL timeout ({} s)", secs);

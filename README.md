@@ -70,7 +70,7 @@ Open with File > Open, by command-line argument, or by dropping a `.mcl` on the 
 | Colour paint (C) | colour, opacity, size, eyedropper (button or Alt+click) |
 | Colour clone (K) | drag a source rectangle, click to paste its colours |
 
-Ctrl+Z / Ctrl+Y undo/redo (16 steps), Ctrl+O open, Ctrl+S Save As, G grid, F focus selection. 3D cameras: **Free** (right-drag look, WASD/QE, Shift = x4), **Orbit** (right-drag orbit, wheel distance, middle-drag pan), game-camera preset. The 2D map tab and the minimap show the baked colour maps (the layer "Ground textures (2D)" composes the real ground instead) (wheel zoom, right/middle drag pans, Home fits). Right panel: entities, textures, changes (diff and validation), models (load status, failures), AI activity.
+Ctrl+Z / Ctrl+Y undo/redo (16 steps), Ctrl+O open, Ctrl+S Save As, G grid, F focus selection. 3D cameras: **Free** (right-drag look, WASD/QE, Shift = x4), **Orbit** (right-drag orbit, wheel distance, middle-drag pan), game-camera preset. The 2D map tab and the minimap show the baked colour maps (the layer "Ground textures (2D)" composes the real ground instead) (wheel zoom, right/middle drag pans, Home fits). Right panel: entities, textures, changes (diff and validation), models (load status, failures), AI activity. Bottom: Problems panel (see "Map check").
 
 Korean names need a Windows system CJK font (Malgun Gothic, Gulim, ...); none is bundled.
 
@@ -97,6 +97,44 @@ The world number comes from the map file name (`world_NN.mcl`); the Server tab (
 ### `.map` export caveats
 
 The original editor regenerates lightmaps when it opens a map, so a converted map that keeps the baked light shows double shadows. Mob rectangles cannot be recovered from an `.mcl`. The runtime-only shop NPC (id 50) is dropped unless `--keep-shop`. Texture names are content matches against the library. Terrain tile layers are reconstructed from the meshes (the pre-optimisation state is lost). The result is verified by an internal round trip and the open check, not by loading it in the original editor.
+
+## Map check (Problems panel)
+
+The editor checks the open map in the background after every edit and shows the result in the **Problems** panel (status-bar badge or View > Problems panel). Findings are grouped by severity and code with counts; the filter box matches codes and text. Clicking a finding focuses the 3D/2D view on it, selects the entity and draws a red marker (rectangle on the terrain, beam above an entity, ring on the minimap). **Re-check** forces a run; **Compare with server tmap...** adds the blocked-bit comparison against a `worldN-tmap.bin` (read only). Model files are checked when the Data folder is known.
+
+**Save As** runs the check first. With errors a dialog lists them (**Save anyway** / **Show problems** / **Cancel**); warnings never block. Quick fixes (one undo step each) sit on the group header: delete entities (outside the map, duplicates), remove unused models, snap entities to the ground.
+
+| Code | Severity | Meaning | Quick fix |
+|---|---|---|---|
+| `grid-size` | error | a grid or table has the wrong number of entries | |
+| `terrain-count` | warning | terrain count is not 1 | |
+| `height-nonfinite` | error | NaN / infinite heights | |
+| `mesh-inconsistent`, `mesh-index-range` | error | terrain mesh counts or indices are broken | |
+| `texture-ref-missing` | error | terrain faces use a texture that does not exist | |
+| `texture-list-gap` | warning | faces use textures missing from the block's texture list | |
+| `stuff-ref-invalid` | error | entity / stepable / NPC points outside the model table | |
+| `position-nonfinite` | error | NaN / infinite position | |
+| `entity-outside-map` | info | entity outside the 256x256-cell map (original maps have some) | delete |
+| `entity-floating` / `entity-buried` | warning | model box more than 5000 units above / 3000 units completely below the terrain | snap to ground |
+| `entity-duplicate` | warning | same model, position, rotation and scale as an earlier entity | delete |
+| `model-unused` | info | model table entry that nothing uses | remove |
+| `model-missing` / `model-broken` | warning | model file not found / fails to parse (needs the Data folder) | |
+| `npc-outside-map` | warning | NPC outside the map | |
+| `npc-on-blocked` | info | the 5x5 cells around an NPC are all blocked | |
+| `warp-outside-map` | warning | warp rectangle (world units) inverted or outside the map | |
+| `warp-on-blocked` | info | every cell of a warp rectangle is blocked | |
+| `walk-island` | info | walkable area of 16-400 cells (8-connected) that is cut off from the largest walkable area | |
+| `walk-steep` | info | walkable cells with 400+ units of height difference inside one cell | |
+| `server-spawn-outside-map` / `server-spawn-blocked` | warning | server spawn rectangle reaches outside the map / its reference cell is blocked (only when the server data of the world is loaded) | |
+| `tmap-mismatch` | warning | blocked bit differs from the given tmap (one finding per 32x32 block, with count and rectangle) | |
+| `colormap-size` / `colormap-decode` / `texture-decode` | warning | colour map or terrain texture payload is malformed | |
+| `client-block-changed` | warning | bytes [40,552) changed: the client's `xdata.enc` checksum must be regenerated | |
+
+Thresholds were calibrated on all original maps of a 2011-era client and an EP39 client: no errors, and few warnings (see the CHANGELOG entry for the counts). They are constants at the top of `crates/cabal-map/src/check.rs`.
+
+The MCP tool `map_fix {code, ids?}` applies the quick fix of a code (undoable, refused while AI edits are off).
+
+Headless: `cabal-map validate <mcl> [--tmap <file>] [--json] [--no-models]` (exit code 1 with errors; the JSON is `{"errors", "warnings", "infos", "findings": [{"severity", "code", "message", "location"}]}`), and the MCP tool `map_validate` returns the same object in the result field `structured` next to the text. Library: `cabal_map::check::check`.
 
 ## Safety model
 
@@ -160,7 +198,7 @@ The GUI's control endpoint is newline-delimited JSON on `127.0.0.1` only (defaul
 
     cabal-map info <mcl>
     cabal-map roundtrip <mcl...> | --all <dir>
-    cabal-map validate <mcl> [--tmap <worldN-tmap.bin>]
+    cabal-map validate <mcl> [--tmap <worldN-tmap.bin>] [--json] [--no-models]
     cabal-map render <mcl> [--rect x0,z0,x1,z1 | --block N] [--overlay blocked,grid,entities,npcs,warps,spawns,server_npcs,server_warps] [--world N] [--ground] [--size N] [--kind view|heightmap|attr] -o out.png
     cabal-map spawns --world N [--map <mcl>] [--species S] [--rect x0,z0,x1,z1] [--limit N]
     cabal-map export-tmap <mcl> --base <tmap> -o <out>

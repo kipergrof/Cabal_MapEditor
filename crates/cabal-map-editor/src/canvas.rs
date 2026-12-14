@@ -253,6 +253,7 @@ impl App {
                 painter.rect_stroke(r, 0.0, Stroke::new(2.0, Color32::from_rgb(0, 255, 255)), StrokeKind::Inside);
             }
         }
+        self.problem_marker_2d(painter, m);
     }
 
     pub fn brush_rects(&self, c: (i32, i32)) -> Vec<CRect> {

@@ -120,6 +120,24 @@ fn end_to_end(map: &std::path::Path, ws: &std::path::Path) {
     let diff = c.text("map_diff", json!({}));
     assert!(diff.contains("attr: 4 cells changed") && diff.contains("entities"), "{}", diff);
     assert!(c.text("map_validate", json!({})).contains("0 error(s)"));
+    let r = c.tool("map_validate", json!({}));
+    assert_eq!(r["structured"]["errors"], 0);
+    let findings = r["structured"]["findings"].as_array().expect("structured findings");
+    assert!(findings.iter().all(|f| f["code"].is_string() && f["severity"].is_string() && f["message"].is_string()), "{}", r["structured"]);
+    assert!(findings.iter().all(|f| f["code"] != "fact"));
+
+    // quick fix through the protocol: float an entity, fix it, both steps undone afterwards
+    let p4 = before.entities[4].pos;
+    c.text("map_move_entity", json!({"id": 4, "to": [p4[0], 9000.0, p4[2]]}));
+    let r = c.tool("map_validate", json!({}));
+    assert!(r["structured"]["findings"].as_array().unwrap().iter().any(|f| f["code"] == "entity-floating" && f["location"]["id"] == 4));
+    assert!(c.text("map_fix", json!({"code": "entity-floating", "ids": [3]})).contains("no 'entity-floating'"));
+    assert!(c.text("map_fix", json!({"code": "entity-floating", "ids": [4]})).contains("snapped"));
+    let r = c.tool("map_validate", json!({}));
+    assert!(r["structured"]["findings"].as_array().unwrap().iter().all(|f| f["code"] != "entity-floating"));
+    assert_eq!(c.tool("map_fix", json!({"code": "grid-size"}))["isError"], true);
+    c.text("map_undo", json!({}));
+    c.text("map_undo", json!({}));
 
     // safety: refuses the source file and protected folders
     let r = c.tool("map_save", json!({"out_path": map.to_str().unwrap()}));

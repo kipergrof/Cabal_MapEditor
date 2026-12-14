@@ -5,6 +5,12 @@
 - Water: sea tiles are drawn in the 3D view as a translucent animated surface at the map's reflect level (Layers > Water), tinted in the 2D view, CLI `render --overlay water` and MCP `map_view`. Water level / colour / operation / bump / speed are editable with undo (panel, `map_set_water`); `map_info` reports the water.
 - Server spawns, NPCs and warps: new `cabal-server-data` crate (lossless `.scp` reader/writer, typed spawn/NPC/warp/species views), viewport layers in 2D, minimap and 3D with picking, dragging, an inspector tab, checks and a save that writes only changed files below the workspace. New setting `server_data_dir` (`CABAL_SERVER_DATA`, `--server-data`), MCP tools `spawns_list`, `spawn_add`, `spawn_update`, `spawn_delete`, `npcs_list`, `npc_move`, `warps_list`, `server_save`, CLI `cabal-map spawns`, and the `spawns` / `server_npcs` / `server_warps` render overlays.
 
+- Map check (#14): structured findings (severity, stable code, message, location) in `cabal_map::check`; `cabal-map validate --json` and a `structured` field in the `map_validate` MCP result; the text output keeps its shape (long runs of one code are cut after 5 lines).
+- New checks: entities/NPCs/warps outside the map, floating or buried entities, duplicates, unused/missing/unparseable models, unreachable walkable islands, extremely steep walkable cells, tmap mismatches (grouped per 32x32 block), missing terrain textures, undecodable colour maps/textures.
+- Editor: Problems panel (grouped, filterable, click to focus and mark in 3D/2D/minimap), status-bar badge, automatic check before Save As with a "Save anyway / Show problems / Cancel" dialog, undoable quick fixes (delete entities, remove unused models, snap to ground). `--problems-shot` self-test option.
+- MCP `map_fix` (quick fix by finding code); with server data loaded the check adds `server-spawn-outside-map` and `server-spawn-blocked`, reusing the server crate's own checks.
+- Calibration on all original maps (31 maps of a 2011-era client, 98 maps of an EP39 client): 0 errors. Findings per code, total (maps affected): `entity-outside-map` info 520 (18) / 1131 (54), `model-unused` info 562 (26) / 1769 (87), `npc-on-blocked` info 162 (23) / 356 (53), `walk-island` info 67 (11) / 197 (52), `walk-steep` info 36 (10) / 177 (42), `warp-on-blocked` info 0 / 6, `entity-duplicate` warning 24 (3) / 25 (4), `entity-floating` warning 0 / 117 (8), `entity-buried` warning 0 / 141 (11), `model-missing` warning 1 / 15, `model-broken` 0 / 1, `npc-outside-map` 1 / 4.
+
 ## 0.2.0
 
 3D ground and MCP additions.

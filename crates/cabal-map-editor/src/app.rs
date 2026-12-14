@@ -151,6 +151,7 @@ pub struct App {
     pub export: crate::export::ExportState,
     pub settings: Settings,
     pub settings_dlg: Option<crate::settings_ui::Draft>,
+    pub problems: crate::problems::ProblemsState,
 }
 
 fn recent_file() -> PathBuf {
@@ -266,6 +267,7 @@ impl App {
             export: crate::export::ExportState::default(),
             settings,
             settings_dlg: None,
+            problems: Default::default(),
         };
         if first_run && !o.test_mode && o.self_test.is_none() && o.file.is_none() {
             app.settings_open(true);
@@ -281,6 +283,9 @@ impl App {
             app.open_path(&ctx, &f);
         }
         if let Some((_, out)) = o.self_test {
+            if o.problems_shot {
+                app.problems.shot = Some(crate::problems::ShotJob::new(out.clone()));
+            }
             app.selftest = Some(SelfTest::new(out, o.shots.clone(), o.bench));
         }
         app
@@ -298,6 +303,7 @@ impl App {
                 self.press = None;
                 self.view.fit = true;
                 self.issues = None;
+                self.problems.reset_for_new_doc();
                 self.ebm = None;
                 self.ebm_rx = None;
                 self.last_saved = None;
@@ -373,7 +379,7 @@ impl App {
         Ok(o.into_iter().filter_map(|x| if let Out::Text(t) = x { Some(t) } else { None }).collect::<Vec<_>>().join("\n"))
     }
 
-    fn action_save_as(&mut self) {
+    pub fn action_save_as_now(&mut self) {
         let Some(doc) = &self.doc else { return };
         let _ = std::fs::create_dir_all(&self.cfg.workspace);
         let name = doc.name.clone();
@@ -842,6 +848,7 @@ impl App {
                 ui.checkbox(&mut self.layers.grid, "Cell grid  (G)");
                 ui.selectable_value(&mut self.tab, Tab::Map3D, "3D view");
                 ui.selectable_value(&mut self.tab, Tab::Map2D, "2D map");
+                ui.checkbox(&mut self.problems.open, "Problems panel");
             });
         });
     }
@@ -873,6 +880,8 @@ impl App {
             let txt: String = self.msg.0.chars().take(150).collect();
             ui.label(RichText::new(txt).color(if err { Color32::from_rgb(255, 120, 120) } else { ui.visuals().text_color() }));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                self.problems_badge(ui);
+                ui.separator();
                 ui.checkbox(&mut self.allow_ai, "Allow AI edits").on_hover_text("Off: the MCP link may only read (view/list/validate); edit tools return an error");
                 match &self.control {
                     Some(c) => ui.label(RichText::new(format!("AI link 127.0.0.1:{}", c.port)).weak()),
@@ -1376,6 +1385,8 @@ impl eframe::App for App {
             self.toolbar(ui);
         });
         egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
+        self.problems_tick(&ctx);
+        self.problems_panel(ui);
         egui::Panel::left("left").default_size(270.0).show(ui, |ui| self.left_panel(ui));
         egui::Panel::right("right").default_size(310.0).show(ui, |ui| self.right_panel(ui, &ctx));
         egui::CentralPanel::no_frame().show(ui, |ui| {
@@ -1398,6 +1409,7 @@ impl eframe::App for App {
         }
         self.export_ui(&ctx);
         self.settings_ui(&ctx);
+        self.problems_save_dialog(&ctx);
         self.selftest_tick(&ctx);
         if self.doc.as_ref().map_or(false, |d| d.changed) {
             ctx.request_repaint();

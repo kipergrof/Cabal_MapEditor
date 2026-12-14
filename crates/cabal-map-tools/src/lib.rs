@@ -11,6 +11,7 @@ use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 
 pub mod export;
+pub mod problems;
 pub mod server;
 pub mod settings;
 
@@ -56,6 +57,8 @@ pub struct Sessions {
 pub enum Out {
     Text(String),
     Image(Vec<u8>),
+    /// Machine-readable companion of the text output (MCP result field `structured`).
+    Structured(Value),
 }
 
 pub type ToolResult = Result<Vec<Out>, String>;
@@ -74,7 +77,14 @@ pub fn call_tool(name: &str, args: &Value, s: &mut Sessions) -> ToolResult {
 /// MCP `tools/call` result object.
 pub fn result_json(r: ToolResult) -> Value {
     match r {
-        Ok(outs) => json!({"content": outs.into_iter().map(content).collect::<Vec<_>>(), "isError": false}),
+        Ok(outs) => {
+            let structured = outs.iter().find_map(|o| if let Out::Structured(v) = o { Some(v.clone()) } else { None });
+            let mut r = json!({"content": outs.into_iter().filter_map(content).collect::<Vec<_>>(), "isError": false});
+            if let Some(v) = structured {
+                r["structured"] = v;
+            }
+            r
+        }
         Err(e) => json!({"content": [{"type": "text", "text": e}], "isError": true}),
     }
 }
@@ -90,6 +100,9 @@ pub fn json_to_result(v: &Value) -> ToolResult {
             }
             _ => outs.push(Out::Text(c.get("text").and_then(|t| t.as_str()).unwrap_or("").to_string())),
         }
+    }
+    if let Some(sv) = v.get("structured") {
+        outs.push(Out::Structured(sv.clone()));
     }
     if v.get("isError").and_then(|b| b.as_bool()).unwrap_or(false) {
         return Err(outs.iter().filter_map(|o| if let Out::Text(t) = o { Some(t.as_str()) } else { None }).collect::<Vec<_>>().join("\n"));
@@ -108,11 +121,12 @@ pub fn is_edit_tool(name: &str) -> bool {
     )
 }
 
-fn content(o: Out) -> Value {
-    match o {
+fn content(o: Out) -> Option<Value> {
+    Some(match o {
         Out::Text(t) => json!({"type": "text", "text": t}),
         Out::Image(b) => json!({"type": "image", "data": base64::engine::general_purpose::STANDARD.encode(b), "mimeType": "image/png"}),
-    }
+        Out::Structured(_) => return None,
+    })
 }
 
 // ---- argument helpers ----------------------------------------------------------------------------------------
@@ -373,6 +387,22 @@ impl Sessions {
                 let r = sess.ed.clear(&what).map_err(e2s)?;
                 rep(sess, r)
             }
+            "map_fix" => {
+                let code = a.req_str("code")?;
+                let fix = cabal_map::check::fix_of(code).ok_or_else(|| format!("code '{}' has no quick fix (fixable: {})", code, cabal_map::check::CODES.iter().filter(|c| c.3.is_some()).map(|c| c.0).collect::<Vec<_>>().join(", ")))?;
+                let found = cabal_map::check::check(&sess.ed.mcl, &cabal_map::check::CheckOptions::default());
+                let ids: Option<Vec<usize>> = match a.0.get("ids") {
+                    None | Some(Value::Null) => None,
+                    Some(Value::Array(v)) => Some(v.iter().map(|x| x.as_u64().map(|n| n as usize).ok_or("'ids' must be non-negative integers")).collect::<Result<_, _>>()?),
+                    _ => return Err("'ids' must be an array of entity ids".into()),
+                };
+                let sel: Vec<_> = found.into_iter().filter(|f| f.code == code).filter(|f| ids.as_ref().map_or(true, |ids| matches!(f.location, Some(cabal_map::check::Location::Entity(i)) if ids.contains(&i)) || fix == cabal_map::check::Fix::PruneModels)).collect();
+                if sel.is_empty() {
+                    return Ok(vec![Out::Text(format!("no '{}' findings to fix", code))]);
+                }
+                let r = sess.ed.apply_fix(fix, &sel).map_err(e2s)?;
+                rep(sess, r)
+            }
             "map_prune_models" => {
                 let r = sess.ed.prune_models().map_err(e2s)?;
                 rep(sess, r)
@@ -510,11 +540,16 @@ impl Sessions {
                     Some(p) => Some(Tmap::load(p).map_err(e2s)?),
                     None => None,
                 };
-                let issues = validate(&sess.ed.mcl, t.as_ref(), Some(&sess.orig_bytes));
+                let probe = sess.ed.data_dir.as_deref().map(problems::ModelProbe::shared);
+                let f = |n: &str| probe.as_ref().map_or(cabal_map::check::ModelStatus::Skipped, |p| p.status(n));
+                let srv = |m: &Mcl| sess.server.as_ref().map(|w| problems::server_findings(w, m)).unwrap_or_default();
+                let opts = cabal_map::check::CheckOptions { tmap: t.as_ref(), original: Some(&sess.orig_bytes), probe: probe.as_ref().map(|_| &f as &dyn Fn(&str) -> cabal_map::check::ModelStatus), extra: Some(&srv) };
+                let issues = cabal_map::validate::validate_with(&sess.ed.mcl, &opts);
                 let errs = issues.iter().filter(|i| i.severity == Severity::Error).count();
-                let mut s: String = issues.iter().map(|i| format!("{}\n", i)).collect();
+                let mut s: String = cabal_map::check::text_lines(&issues).iter().map(|l| format!("{}\n", l)).collect();
                 s += &format!("{} error(s)", errs);
-                Ok(vec![Out::Text(s)])
+                let findings: Vec<_> = issues.into_iter().filter(|i| i.code != "fact").collect();
+                Ok(vec![Out::Text(s), Out::Structured(problems::findings_json(&findings))])
             }
             _ => Err(format!("unhandled tool {}", name)),
         }
@@ -856,6 +891,7 @@ pub fn tool_defs(attached: bool) -> Vec<Value> {
         tool("map_add_entity", "Place a model. 'model' is the stuff path relative to Data\\Object (e.g. Object\\boss\\x.EBM = file Data\\Object\\Object\\boss\\x.EBM); a new table entry is created from the .EBM header when the model is not in the map yet and is stored exactly as given (slashes become backslashes).", json!({"model": {"type": "string"}, "pos": v3("world x,y,z (y relative to terrain)"), "yaw": {"type": "number", "description": "degrees"}, "rotation": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4, "description": "quaternion x,y,z,w instead of yaw"}, "scale": v3("default [1,1,1]"), "factor": {"type": "number"}, "bounds_min": v3("only for models without a readable .EBM"), "bounds_max": v3("see bounds_min")}), &["model", "pos"], true),
         tool("map_add_entities", "Place many models in one undo step (all-or-nothing). Each item takes the arguments of map_add_entity.", json!({"items": {"type": "array", "items": {"type": "object", "properties": {"model": {"type": "string"}, "pos": v3("world x,y,z (y relative to terrain)"), "yaw": {"type": "number"}, "rotation": {"type": "array", "items": {"type": "number"}}, "scale": v3("default [1,1,1]"), "factor": {"type": "number"}, "bounds_min": v3("only for models without a readable .EBM"), "bounds_max": v3("see bounds_min")}, "required": ["model", "pos"]}}}), &["items"], true),
         tool("map_clear", "Remove whole object sections: entities, npcs, stepables, warps, mobs, sounds (sound map, ambience map and sets).", json!({"what": {"type": "array", "items": {"type": "string", "enum": ["entities", "npcs", "stepables", "warps", "mobs", "sounds"]}}}), &["what"], true),
+        tool("map_fix", "Apply the quick fix of a map_validate finding code to all its findings (or only to the entity ids given): entity-outside-map and entity-duplicate delete the entities, entity-floating and entity-buried snap them to the ground, model-unused removes unused models. One undo step.", json!({"code": {"type": "string"}, "ids": {"type": "array", "items": {"type": "integer"}, "description": "entity ids to fix (default: every finding of the code); ids shift after a delete, so re-validate"}}), &["code"], true),
         tool("map_prune_models", "Drop model table entries no entity, NPC or stepable uses (references are renumbered).", json!({}), &[], true),
         tool("map_set_grid", "Bulk terrain write for a cell rect. heights: (w+1)*(h+1) vertex heights, x-major (index (x-x0)*(h+1)+(z-z0)); attr: w*h full attribute dwords, x-major (index (x-x0)*h+(z-z0)). Either may be omitted.", json!({"rect": rect, "heights": {"type": "array", "items": {"type": "number"}}, "attr": {"type": "array", "items": {"type": "integer"}}}), &["rect"], true),
         tool("map_paint_image", "Blend an RGBA image into the colour map: 8 px per cell, rgba = base64 of (w*8)x(h*8) pixels, row = Z, column = X; alpha is the per-pixel opacity (scaled by 'opacity').", json!({"rect": rect, "rgba": {"type": "string", "description": "base64 RGBA bytes"}, "opacity": {"type": "number", "minimum": 0, "maximum": 1}}), &["rect", "rgba"], true),
@@ -875,7 +911,7 @@ pub fn tool_defs(attached: bool) -> Vec<Value> {
         tool("map_undo", "Undo the last edit (16 steps).", json!({}), &[], true),
         tool("map_redo", "Redo an undone edit.", json!({}), &[], true),
         tool("map_diff", "Summary of all changes against the file as opened.", json!({}), &[], true),
-        tool("map_validate", "Structural checks (counts, indices, mesh/height consistency, optional tmap comparison, client xdata block).", json!({"tmap": {"type": "string", "description": "path of a server worldN-tmap.bin to compare"}}), &[], true),
+        tool("map_validate", "Structured map check: structure, entities/NPCs/warps, models (files when the Data folder is known), walkable islands, steep cells, optional tmap comparison, client xdata block. Text result plus a `structured` field (severity, code, message, location per finding).", json!({"tmap": {"type": "string", "description": "path of a server worldN-tmap.bin to compare"}}), &[], true),
         tool(
             "map_save",
             "Write the edited map to a new file (relative paths resolve against the workspace). Refuses the opened file, the game Data folder and configured protected folders unless the server runs with --allow-overwrite. With tmap_base the matching server tmap is written too (blocked bit synced over the whole grid unless sync_rect restricts it).",

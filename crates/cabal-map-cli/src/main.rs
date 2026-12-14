@@ -5,7 +5,9 @@ mod spawns;
 use cabal_map::edit::Rect;
 use cabal_map::mcl::{client_block_md5, md5_field, Mcl};
 use cabal_map::render::{self, ViewOptions};
-use cabal_map::validate::{validate, Severity};
+use cabal_map::check::{text_lines, CheckOptions, ModelStatus};
+use cabal_map::validate::{validate_with, Severity};
+use cabal_map_tools::problems::{findings_json, ModelProbe};
 use cabal_map::Tmap;
 use cabal_map_tools::settings::{self, Settings};
 use std::path::{Path, PathBuf};
@@ -14,7 +16,7 @@ use std::process::ExitCode;
 const USAGE: &str = "cabal-map <command>
   info <mcl>
   roundtrip <mcl...> | --all <dir>
-  validate <mcl> [--tmap <file>]
+  validate <mcl> [--tmap <file>] [--json] [--no-models]   (model files are checked when the Data folder is known)
   render <mcl> [--rect x0,z0,x1,z1 | --block N] [--overlay blocked,grid,entities,npcs,warps,spawns,server_npcs,server_warps] [--world N] [--ground] [--size N] [--kind view|heightmap|attr] -o out.png
   spawns --world N [--map <mcl>] [--species S] [--rect x0,z0,x1,z1] [--limit N]   monster spawn table of a world (server data)
   export-tmap <mcl> --base <tmap> -o <out>
@@ -221,7 +223,7 @@ fn cmd_roundtrip(rest: &[String]) -> Result<bool, String> {
 }
 
 fn cmd_validate(rest: &[String]) -> Result<bool, String> {
-    let a = Args::parse(rest, &[]);
+    let a = Args::parse(rest, &["--json", "--no-models"]);
     let path = need(&a, "<mcl>")?;
     let raw = std::fs::read(path).map_err(|e| format!("{}: {}", path, e))?;
     let m = Mcl::parse(&raw).map_err(|e| e.to_string())?;
@@ -229,11 +231,21 @@ fn cmd_validate(rest: &[String]) -> Result<bool, String> {
         Some(p) => Some(Tmap::load(p).map_err(|e| e.to_string())?),
         None => None,
     };
-    let issues = validate(&m, t.as_ref(), Some(&raw));
-    for i in &issues {
-        println!("{}", i);
-    }
+    // Data folder: flag/env/config, else found next to the map
+    let data = settings_from(&a).data_dir.or_else(|| settings::detect_data_dir(Path::new(path))).filter(|_| !a.has("--no-models"));
+    let probe = data.as_deref().map(ModelProbe::shared);
+    let f = |n: &str| probe.as_ref().map_or(ModelStatus::Skipped, |p| p.status(n));
+    let opts = CheckOptions { tmap: t.as_ref(), original: Some(&raw), probe: probe.as_ref().map(|_| &f as &dyn Fn(&str) -> ModelStatus), extra: None };
+    let issues = validate_with(&m, &opts);
     let errs = issues.iter().filter(|i| i.severity == Severity::Error).count();
+    if a.has("--json") {
+        let findings: Vec<_> = issues.into_iter().filter(|i| i.code != "fact").collect();
+        println!("{}", serde_json::to_string_pretty(&findings_json(&findings)).map_err(|e| e.to_string())?);
+        return Ok(errs == 0);
+    }
+    for l in text_lines(&issues) {
+        println!("{}", l);
+    }
     println!("{} error(s), {} warning(s)", errs, issues.iter().filter(|i| i.severity == Severity::Warning).count());
     Ok(errs == 0)
 }
