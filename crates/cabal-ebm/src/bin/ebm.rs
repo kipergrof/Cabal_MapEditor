@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 fn usage() -> ! {
     eprintln!(
-        "ebm info <file>\nebm survey <dir>\nebm survey --maps <MapDir> --object-dir <ObjectDir>\n\
+        "ebm info <file>\nebm index <Data dir> [--cache <file>]\nebm survey <dir>\nebm survey --maps <MapDir> --object-dir <ObjectDir>\n\
          ebm render <file> -o out.png [--size 512] [--yaw 30] [--pitch 25]\nebm export-obj <file> <out.obj>"
     );
     std::process::exit(2)
@@ -33,6 +33,14 @@ fn main() {
     match args.first().map(|s| s.as_str()) {
         Some("info") => info(args.get(1).unwrap_or_else(|| usage())),
         Some("survey") => survey(&args[1..]),
+        Some("index") => {
+            // scan timing; `--cache <file>` keeps the result for the next run
+            let d = Path::new(args.get(1).unwrap_or_else(|| usage()));
+            let cache = arg(&args, "--cache").map(PathBuf::from);
+            let (idx, st) = cabal_ebm::index::scan(d, cache.as_deref(), None);
+            let bad = idx.entries.iter().filter(|e| e.err.is_some()).count();
+            println!("{} files, {} parsed, {} reused, {} removed, {} unreadable, {} ms", st.files, st.parsed, st.reused, st.removed, bad, st.ms);
+        }
         Some("render") => {
             let f = args.get(1).unwrap_or_else(|| usage());
             let out = arg(&args, "-o").unwrap_or_else(|| usage());

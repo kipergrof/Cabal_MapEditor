@@ -13,6 +13,10 @@
 - Shadow baking: new `cabal-map-bake` crate (BVH ray caster, light model calibrated on 16 original lightmaps), Tools > Bake shadows... dialog with preview overlay and progress, MCP tool `map_bake_shadows`, `cabal-map bake`. Relight delta and full bake modes, scopes whole / rect / entity / changes, one undo step, only touched DXT blocks re-encoded. See `docs/lightmap-bake.md`.
 - Placement math (`rotate`, `client_height`, `place_point`) moved to `cabal_map::place` so viewport and baker share it.
 - 3D textured ground is no longer shaded a second time (the colour map already carries the light); `--self-test` also runs a small Bake dialog rect bake and its undo.
+- Model browser: bottom panel with folder tree, search, kind/size filters, favourites and recents, and a virtualised thumbnail grid over `Data\Object`. Thumbnails are rendered off-screen with the viewport renderer and cached in the user cache folder; the model index is cached too and revalidated by size and mtime.
+- Drag a thumbnail into the 3D view (ghost model on the terrain) or arm click-to-place with optional random yaw and scale jitter; one undo step per placement, model table entry created once.
+- MCP: `models_search` and `model_thumbnail`.
+- `cabal_ebm::index` (scan, cache, search) and `ebm index <Data>` timing command; `--browser-test` mode of the editor.
 
 ## 0.2.0
 

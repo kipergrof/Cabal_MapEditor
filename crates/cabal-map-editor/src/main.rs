@@ -3,6 +3,8 @@ mod app;
 mod bake_ui;
 mod autofill_ui;
 mod brush;
+mod browser;
+mod browser_test;
 mod canvas;
 mod control;
 mod doc;
@@ -15,6 +17,7 @@ mod view3d;
 mod models;
 mod problems;
 mod render3d;
+mod thumbs;
 mod xform;
 mod water_gpu;
 mod water_ui;
@@ -54,13 +57,16 @@ pub struct Opts {
     pub world: Option<u32>,
     pub self_test: Option<(PathBuf, PathBuf)>,
     pub problems_shot: bool,
+    /// `--browser-test`: model browser test mode (see browser_test.rs).
+    pub browser_test: Option<browser_test::Args>,
 }
 
-const USAGE: &str = "cabal-map-editor [file.mcl] [--port N] [--workspace DIR] [--data-dir DIR] [--server-data DIR] [--world N] [--no-control] [--no-ai-edits] [--ground textured|colour|flat]\n  cabal-map-editor --self-test <file.mcl> --out <dir> [--problems-shot]\n  (--test-mode: off-screen window, accepts the `shutdown` control request)";
+const USAGE: &str = "cabal-map-editor [file.mcl] [--port N] [--workspace DIR] [--data-dir DIR] [--server-data DIR] [--world N] [--no-control] [--no-ai-edits] [--ground textured|colour|flat]\n  cabal-map-editor --self-test <file.mcl> --out <dir> [--problems-shot]\n  cabal-map-editor --browser-test <Data dir> --out <dir> [--map <file.mcl>] [--bt-cols N] [--bt-rows N] [--bt-tag name] [--bt-bench N] [--bt-filter text]\n  (--test-mode: off-screen window, accepts the `shutdown` control request)";
 
 fn parse_args() -> Result<Opts, String> {
     let raw: Vec<String> = std::env::args().skip(1).collect();
-    let mut o = Opts { shots: Vec::new(), bench: false, ground: None, align: None, file: None, port: cabal_map_tools::endpoint::DEFAULT_PORT, no_control: false, test_mode: false, no_ai_edits: false, workspace: None, data_dir: None, server_data: None, world: None, self_test: None, problems_shot: false };
+    let mut o = Opts { shots: Vec::new(), bench: false, ground: None, align: None, file: None, port: cabal_map_tools::endpoint::DEFAULT_PORT, no_control: false, test_mode: false, no_ai_edits: false, workspace: None, data_dir: None, server_data: None, world: None, self_test: None, problems_shot: false, browser_test: None };
+    let (mut bt_data, mut bt_kv) = (None, Vec::<(String, String)>::new());
     let (mut st, mut out) = (None, None);
     let mut clean = false;
     let mut autofill = false;
@@ -99,6 +105,9 @@ fn parse_args() -> Result<Opts, String> {
             }
             "--self-test" => st = Some(PathBuf::from(val(&mut i)?)),
             "--out" => out = Some(PathBuf::from(val(&mut i)?)),
+            "--browser-test" => bt_data = Some(PathBuf::from(val(&mut i)?)),
+            "--map" => o.file = Some(PathBuf::from(val(&mut i)?)),
+            k if k.starts_with("--bt-") => bt_kv.push((k.to_string(), val(&mut i)?)),
             "-h" | "--help" => return Err(USAGE.into()),
             f if !f.starts_with('-') => o.file = Some(PathBuf::from(f)),
             _ => return Err(format!("unknown option {}\n{}", a, USAGE)),
@@ -108,6 +117,10 @@ fn parse_args() -> Result<Opts, String> {
     for sh in o.shots.iter_mut() {
         sh.clean = clean;
         sh.autofill = autofill;
+    }
+    if let Some(d) = bt_data {
+        o.data_dir = Some(d.clone());
+        o.browser_test = Some(browser_test::Args::new(d, out.clone().ok_or("--browser-test needs --out <dir>")?, &bt_kv));
     }
     if let Some(s) = st {
         o.self_test = Some((s, out.ok_or("--self-test needs --out <dir>")?));
@@ -126,6 +139,13 @@ fn main() {
     if let Some(p) = &opts.align {
         std::process::exit(xform::align_main(p));
     }
+    if opts.browser_test.is_some() {
+        std::thread::spawn(|| {
+            std::thread::sleep(std::time::Duration::from_secs(900));
+            println!("BROWSERTEST FAIL watchdog");
+            std::process::exit(1);
+        });
+    }
     if opts.self_test.is_some() {
         // hard watchdog: a stuck window must not hang the caller
         let secs = 40 + 45 * (opts.shots.len() as u64 + opts.bench as u64 * 2 + opts.problems_shot as u64 * 2);
@@ -137,7 +157,7 @@ fn main() {
     }
     let mut vp = egui::ViewportBuilder::default().with_inner_size([1500.0, 900.0]).with_title("CABAL map editor").with_drag_and_drop(true);
     if opts.test_mode {
-        vp = vp.with_position([-3000.0, -3000.0]).with_taskbar(false).with_inner_size([1100.0, 700.0]);
+        vp = vp.with_position([-3000.0, -3000.0]).with_taskbar(false).with_inner_size(if opts.browser_test.is_some() { [1500.0, 900.0] } else { [1100.0, 700.0] });
     }
     let native = eframe::NativeOptions { viewport: vp, renderer: eframe::Renderer::Wgpu, ..Default::default() };
     let res = eframe::run_native("CABAL map editor", native, Box::new(move |cc| Ok(Box::new(app::App::new(cc, opts)))));

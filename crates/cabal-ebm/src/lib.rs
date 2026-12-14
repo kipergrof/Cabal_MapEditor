@@ -1,5 +1,6 @@
 //! CABAL Online `.ebm` mesh loader. Format spec: `tools/map_editor/docs/ebm-format.md`.
 pub mod billboard;
+pub mod index;
 pub mod obj;
 pub mod parse;
 pub mod probe;

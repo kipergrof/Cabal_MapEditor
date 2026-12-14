@@ -63,7 +63,7 @@ Open with File > Open, by command-line argument, or by dropping a `.mcl` on the 
 | Tool (hotkey) | Use |
 |---|---|
 | Select (V) | click an entity; drag = move on the ground; R + drag = rotate; Del = delete; Ctrl+D = clone. Gizmo: X/Y/Z arrows (Ctrl = snap 50) and a yaw ring |
-| Add entity (A) | pick a model (the map's model table plus `.EBM` files under `Data\Object`), click to place |
+| Add entity (A) | pick a model (the map's model table plus `.EBM` files under `Data\Object`), click to place. For browsing by picture use the model browser (below) |
 | Walkable brush (B) | paint/clear attribute bits, round/square brush, rectangle drag |
 | Height brush (H) | raise / lower / flatten / smooth |
 | Floor texture (T) | paint the per-face texture (base / detail / both) |
@@ -171,6 +171,25 @@ MCP: `map_autofill_blocked` (`rect` / `block` / `entities`, `band`, `min_cover`,
 - An existing file with different content is never replaced by an export unless `overwrite` is set (all files are checked before anything is written).
 - Edits that change bytes [40, 552) of the map need a regenerated `xdata.enc` entry for the client to accept it; the Changes tab and `map_save` warn.
 
+## Model browser
+
+Toolbar **Models** (or `M`) opens a panel over the whole window width: a folder tree (plus *All*, *Favourites*, *Recently used*, *In this map*), a search box (all words must occur in the path), kind (mesh / billboard) and size filters, and a virtualised grid of thumbnails that stays smooth with thousands of models. Hover shows a larger preview with path, triangle count, bounds size and file size; the star (or the context menu) marks a favourite.
+
+- **Drag** a thumbnail into the 3D view: a ghost of the model follows the cursor on the terrain, release to place it.
+- **Click** a thumbnail to arm click-to-place: every click in the 3D view places another copy. Optional random yaw, scale jitter (percent) and base scale/yaw apply to each placement; the ghost shows the exact values the next click will use. `Esc` stops.
+- Each placement is one undo step. A model that is not in the map's model table yet gets its table entry once (path relative to `Data\Object`, like existing entries).
+
+Thumbnails are rendered off-screen with the viewport's own renderer (same materials and alpha modes, neutral background, 3/4 view framed by the model's vertices), 128 px shown / 256 px stored, lazily for the rows in view on a bounded worker queue. Models that cannot be drawn (truncated files, no geometry) show a placeholder; the hover text gives the reason.
+
+Caches live in the per-user cache folder (`%LOCALAPPDATA%\cabal-map-editor`, override with `CABAL_MAP_CACHE`), never in the Data folder or this repository:
+
+| File | Content |
+|---|---|
+| `index-<hash>.tsv` | model index of one Data folder (path, kind, triangles, bounds, size, mtime); revalidated by size and mtime on every start, only changed files are re-parsed |
+| `thumbs\<hash>.png` | 256 px thumbnails, keyed by Data folder, path, file size and mtime; they are renders of your own game files, so do not share or commit them |
+
+Favourites, recents and the jitter options are saved to `browser.json` next to `config.toml`. The first scan of a large client (EP39: about 10 000 models, 5.5 GB) takes some seconds in the background; later starts show the cached index at once.
+
 ## MCP server (AI assistants)
 
 `cabal-map.exe mcp` speaks MCP over stdio (JSON-RPC 2.0).
@@ -184,6 +203,13 @@ Any other MCP client: configure a stdio server with the command `C:\Tools\CabalM
 Modes:
 - **Headless** (`--headless`, or no GUI running): maps live in the `cabal-map` process; `map_save` writes new files under the workspace.
 - **Attached** (`--attach`; the default when the GUI is running): every tool call is forwarded to the GUI and runs on the document you are looking at, in the same undo history. Extra tools `map_focus` / `map_select` move your view; `map_view {"screenshot": true}` returns the real 3D viewport. The "Allow AI edits" switch in the status bar (or `--no-ai-edits`) makes edit tools fail while read tools keep working.
+
+Model tools (work without an open map, headless or attached):
+
+| Tool | Use |
+|---|---|
+| `models_search` | `query` (all words), `folder`, `kind` (mesh / billboard), `size` (small ... huge), `in_map`, `limit`, `offset`: paths relative to `Data\Object` (the form `map_add_entity` takes) with kind, triangles and bounds size. Without arguments it lists the top-level folders |
+| `model_thumbnail` | `path` (+ `size`): PNG of one model so the assistant can look at it. Attached: rendered by the editor's GPU renderer (billboards included); headless: software rasteriser, meshes only |
 
 Typical flow: `map_open`, `map_view`, edits, `map_diff`, `map_validate`, `map_save` (with `tmap_base` to also write the synced server tmap), `map_export_map`.
 
@@ -247,7 +273,7 @@ Terrain: one mesh per 32x32-cell block (four vertices per cell), frustum culled.
 
     cabal-map-editor --self-test <mcl> --out <dir> [--shot name,cellX,cellZ[,dist[,pitch[,yaw[,lift]]]]]... [--shot-clean] [--ground textured|colour|flat] [--bench]
 
-Opens a real window, drives the tool code paths, the control endpoint, saving and reloading, writes screenshots to `<dir>` (`area_<name>.png` for every `--shot`; `lift` raises the orbit target above the ground, in world units, for eye-level views; `--shot-clean` hides the blocked overlay), prints `SELFTEST PASS/FAIL` and exits. `--align-report <mcl>` prints a statistic of how well the model placement agrees with the blocked cells.
+Opens a real window, drives the tool code paths, the control endpoint, saving and reloading, writes screenshots to `<dir>` (`area_<name>.png` for every `--shot`; `lift` raises the orbit target above the ground, in world units, for eye-level views; `--shot-clean` hides the blocked overlay), prints `SELFTEST PASS/FAIL` and exits. `cabal-map-editor --test-mode --browser-test <Data> --out <dir> [--map <mcl>] [--bt-cols 8 --bt-rows 6 --bt-bench N --bt-tag name]` exercises the model browser: index time, a contact sheet of real thumbnails (`sheet_<tag>.png`), cold and cached thumbnail throughput, and with `--map` the ghost, placement, undo and window screenshots. `--align-report <mcl>` prints a statistic of how well the model placement agrees with the blocked cells.
 
 ## Troubleshooting
 

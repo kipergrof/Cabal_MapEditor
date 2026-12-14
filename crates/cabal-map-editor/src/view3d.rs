@@ -588,7 +588,7 @@ impl App {
         // ---- tool input (same handlers as the 2D map)
         let (pressed, down, released, mods) = ui.input(|i| (i.pointer.primary_pressed(), i.pointer.primary_down(), i.pointer.primary_released(), i.modifiers));
         let r_held = ui.input(|i| i.key_down(egui::Key::R));
-        if pressed && resp.hovered() && !gizmo_taken {
+        if pressed && resp.hovered() && !gizmo_taken && self.browser.armed.is_none() {
             if self.tools.tool == Tool::Select {
                 self.pick_override = Some(pick);
                 if pick.is_none() && cellf.is_none() {

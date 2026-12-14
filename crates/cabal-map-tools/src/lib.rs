@@ -17,6 +17,7 @@ mod autofill_tool;
 pub mod export;
 pub mod problems;
 pub mod server;
+pub mod modeldb;
 pub mod settings;
 
 const MAX_VIEW: u32 = 1280;
@@ -122,7 +123,7 @@ pub fn is_edit_tool(name: &str) -> bool {
     }
     !matches!(
         name,
-        "map_info" | "map_view" | "map_get_cells" | "map_list_entities" | "map_list_textures" | "map_list_npcs" | "map_list_warps" | "map_list_models" | "map_diff" | "map_validate" | "map_save" | "map_export_map" | "map_focus" | "map_select"
+        "map_info" | "map_view" | "map_get_cells" | "map_list_entities" | "map_list_textures" | "map_list_npcs" | "map_list_warps" | "map_list_models" | "map_diff" | "map_validate" | "map_save" | "map_export_map" | "map_focus" | "map_select" | "models_search" | "model_thumbnail"
     )
 }
 
@@ -287,6 +288,12 @@ impl Sessions {
 
     fn call(&mut self, name: &str, args: &Value) -> ToolResult {
         let a = A(args);
+        if modeldb::is_model_tool(name) {
+            let sess = a.str("map").and_then(|m| self.sessions.get(m)).or_else(|| self.last.as_ref().and_then(|l| self.sessions.get(l)));
+            let dir = sess.and_then(|s| s.ed.data_dir.clone()).or_else(|| self.cfg.data_dir.clone());
+            let names: Vec<String> = sess.map(|s| s.ed.mcl.stuffs.iter().map(|st| cabal_map::mcl::decode_cp949(&st.name)).collect()).unwrap_or_default();
+            return modeldb::call(name, args, dir, &names);
+        }
         if name == "map_open" {
             return self.open(&a);
         }
@@ -946,6 +953,7 @@ pub fn tool_defs(attached: bool) -> Vec<Value> {
         ),
     ];
     v.extend(server::tool_defs());
+    v.extend(modeldb::tool_defs());
     if attached {
         for t in v.iter_mut() {
             if t["name"] == "map_view" {

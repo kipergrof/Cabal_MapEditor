@@ -16,6 +16,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
+mod thumb;
+pub use thumb::Ghost;
+
 const COLOR_FMT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const DEPTH_FMT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 
@@ -396,6 +399,8 @@ pub struct Renderer3D {
     /// True while models are still loading (the app keeps repainting).
     pub busy: bool,
     pub water: crate::water_gpu::WaterGpu,
+    ghost: Option<thumb::GhostGpu>,
+    thumb_target: Option<thumb::ThumbTarget>,
 }
 
 fn make_texture(device: &wgpu::Device, queue: &wgpu::Queue, w: u32, h: u32, rgba: &[u8]) -> wgpu::Texture {
@@ -607,6 +612,8 @@ impl Renderer3D {
             stats: Stats::default(),
             adapter_info,
             busy: false,
+            ghost: None,
+            thumb_target: None,
         }
     }
 
@@ -1262,6 +1269,7 @@ impl Renderer3D {
                 pass.set_bind_group(0, &self.bind0, &[]);
                 calls += 1;
             }
+            self.draw_ghost(&mut pass);
             for (buf, n, pipe) in [(&lines, f.lines.len(), &self.line_pipe), (&top_lines, f.top_lines.len(), &self.top_line_pipe)] {
                 if let Some(b) = buf {
                     pass.set_pipeline(pipe);

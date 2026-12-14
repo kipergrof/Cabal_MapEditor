@@ -154,6 +154,7 @@ pub struct App {
     pub problems: crate::problems::ProblemsState,
     pub bake: crate::bake_ui::BakeUi,
     pub autofill: crate::autofill_ui::AutofillState,
+    pub browser: crate::browser::Browser,
 }
 
 fn recent_file() -> PathBuf {
@@ -272,6 +273,7 @@ impl App {
             problems: Default::default(),
             bake: Default::default(),
             autofill: Default::default(),
+            browser: crate::browser::Browser::new(),
         };
         if first_run && !o.test_mode && o.self_test.is_none() && o.file.is_none() {
             app.settings_open(true);
@@ -285,6 +287,9 @@ impl App {
         };
         if let Some(f) = first {
             app.open_path(&ctx, &f);
+        }
+        if let Some(bt) = o.browser_test {
+            app.browser.btest = Some(crate::browser_test::BTest::new(bt));
         }
         if let Some((_, out)) = o.self_test {
             if o.problems_shot {
@@ -501,6 +506,12 @@ impl App {
             } else {
                 let _ = reply.send(Self::err_json("shutdown is only available in --test-mode"));
             }
+            return;
+        }
+        if cabal_map_tools::modeldb::is_model_tool(&tool) {
+            let r = self.model_tool(&tool, &args);
+            self.log_ai(&tool, &log_args, r.is_ok(), r.as_ref().map(|_| "ok").unwrap_or_else(|e| e.as_str()));
+            let _ = reply.send(result_json(r));
             return;
         }
         if tool == "map_open" {
@@ -882,6 +893,8 @@ impl App {
             ui.separator();
             ui.selectable_value(&mut self.tab, Tab::Map3D, "3D view");
             ui.selectable_value(&mut self.tab, Tab::Map2D, "2D map");
+            ui.separator();
+            ui.toggle_value(&mut self.browser.open, "Models").on_hover_text("Model browser with thumbnails (M)");
         });
     }
 
@@ -1398,6 +1411,8 @@ impl eframe::App for App {
         egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
         self.problems_tick(&ctx);
         self.problems_panel(ui);
+        // declared before the side panels so it spans the full window width
+        self.browser_panel(ui);
         egui::Panel::left("left").default_size(270.0).show(ui, |ui| self.left_panel(ui));
         egui::Panel::right("right").default_size(310.0).show(ui, |ui| self.right_panel(ui, &ctx));
         egui::CentralPanel::no_frame().show(ui, |ui| {

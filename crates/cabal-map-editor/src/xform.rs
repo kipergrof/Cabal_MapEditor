@@ -8,10 +8,6 @@
 //! stuff render, i.e. before the entity matrix: world = local * S * R * T). Draw culling/picking uses the stuff
 //! vMin/vMax copied from the `.mcl`.
 pub use cabal_map::place::{client_height, place_point, V3};
-#[cfg(test)]
-use crate::util::rotate;
-#[cfg(test)]
-use cabal_map::place::client_height_with;
 use cabal_map::mcl::*;
 
 /// World AABB of a model-space box (8 transformed corners).
