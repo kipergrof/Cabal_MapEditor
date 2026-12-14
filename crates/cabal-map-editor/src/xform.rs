@@ -225,6 +225,7 @@ pub fn align_main(path: &std::path::Path) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cabal_map::place::{client_height_with, rotate};
 
     fn yaw(deg: f32) -> [f32; 4] {
         cabal_map::edit::quat_from_euler_deg(deg, 0.0, 0.0)

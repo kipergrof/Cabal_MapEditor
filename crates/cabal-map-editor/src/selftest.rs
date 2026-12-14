@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 pub struct SelfTest {
     out: PathBuf,
     step: u32,
+    autofill_before: Option<Vec<u32>>,
     wait: u32,
     fails: Vec<String>,
     t0: Instant,
@@ -38,7 +39,7 @@ pub struct SelfTest {
 impl SelfTest {
     pub fn new(out: PathBuf, shots: Vec<crate::Shot>, bench: bool) -> SelfTest {
         let step = if shots.is_empty() && !bench { 0 } else { 100 };
-        SelfTest { out, step, wait: 0, fails: Vec::new(), t0: Instant::now(), cell: (128, 128), eid: 0, link_rx: None, export_rx: None, bake_before: None, bake_depth: 0, shots, shot_i: 0, bench, bench_stage: 0, phase_frames: 0, quiet: 0, phase_t: Instant::now(), acc: (0, 0.0, 0.0, 0.0, Instant::now()), bench_lines: Vec::new(), floor_probe: None }
+        SelfTest { out, step, autofill_before: None, wait: 0, fails: Vec::new(), t0: Instant::now(), cell: (128, 128), eid: 0, link_rx: None, export_rx: None, bake_before: None, bake_depth: 0, shots, shot_i: 0, bench, bench_stage: 0, phase_frames: 0, quiet: 0, phase_t: Instant::now(), acc: (0, 0.0, 0.0, 0.0, Instant::now()), bench_lines: Vec::new(), floor_probe: None }
     }
 }
 
@@ -193,6 +194,9 @@ impl App {
                         self.layers.npcs = false;
                         self.layers.warps = false;
                     }
+                    if sh.autofill {
+                        self.autofill_selftest_open((sh.cell.0 as i32, sh.cell.1 as i32));
+                    }
                     self.st().step = 101;
                 } else if self.st().bench {
                     self.st().bench_stage = 0;
@@ -203,7 +207,7 @@ impl App {
                 }
             }
             101 => {
-                if !self.models_settled() {
+                if !self.models_settled() || (self.autofill.open && !self.autofill_selftest_state().0) {
                     return;
                 }
                 self.screenshot_canvas(ctx);
@@ -565,6 +569,39 @@ impl App {
                     self.bake.dlg = None;
                     self.st().step = 18;
                 }
+            }
+            18 => {
+                let c = self.doc.as_ref().and_then(|d| d.mcl().entities.get(d.mcl().entities.len() / 2).map(|e| ((e.pos[0] / 100.0) as i32, (e.pos[2] / 100.0) as i32))).unwrap_or(self.st().cell);
+                self.autofill_selftest_open(c);
+                self.st().step = 19;
+            }
+            19 => {
+                let (done, err, n) = self.autofill_selftest_state();
+                if done {
+                    if let Some(e) = err {
+                        // no Data folder next to the map: the dialog must report it instead of failing silently
+                        self.st_check(e.contains("Data") || e.contains("not loaded"), &format!("autofill preview error reported: {e}"));
+                        self.autofill.open = false;
+                        self.st().step = 21;
+                    } else {
+                        let before = self.doc.as_ref().unwrap().mcl().attr.clone();
+                        let depth = self.doc.as_ref().unwrap().ed().undo_depth().0;
+                        self.autofill_selftest_apply();
+                        let d = self.doc.as_ref().unwrap();
+                        let after_depth = d.ed().undo_depth().0;
+                        let changed = d.mcl().attr.iter().zip(&before).filter(|(a, b)| a != b).count();
+                        self.st_check(changed == n && (n == 0 || after_depth == depth + 1), &format!("autofill applied {changed} cells (preview {n}) as one undo step"));
+                        self.st().autofill_before = Some(before);
+                        self.st().step = 20;
+                    }
+                }
+            }
+            20 => {
+                self.undo();
+                let before = self.st().autofill_before.take().unwrap_or_default();
+                let same = self.doc.as_ref().unwrap().mcl().attr == before;
+                self.st_check(same, "one undo restores the grid after autofill");
+                self.st().step = 21;
             }
             _ => {
                 let n = self.st().fails.len();

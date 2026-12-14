@@ -21,3 +21,4 @@ dirs = "5"
 cabal-mapfile = { path = "../cabal-mapfile" }
 cabal-server-data = { path = "../cabal-server-data" }
 cabal-map-bake = { path = "../cabal-map-bake" }
+png = "0.17"

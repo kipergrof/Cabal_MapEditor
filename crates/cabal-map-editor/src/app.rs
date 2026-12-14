@@ -153,6 +153,7 @@ pub struct App {
     pub settings_dlg: Option<crate::settings_ui::Draft>,
     pub problems: crate::problems::ProblemsState,
     pub bake: crate::bake_ui::BakeUi,
+    pub autofill: crate::autofill_ui::AutofillState,
 }
 
 fn recent_file() -> PathBuf {
@@ -270,6 +271,7 @@ impl App {
             settings_dlg: None,
             problems: Default::default(),
             bake: Default::default(),
+            autofill: Default::default(),
         };
         if first_run && !o.test_mode && o.self_test.is_none() && o.file.is_none() {
             app.settings_open(true);
@@ -847,6 +849,7 @@ impl App {
                     ui.close();
                     self.bake_dialog_open();
                 }
+                self.autofill_menu(ui);
             });
             ui.menu_button("View", |ui| {
                 if ui.button("Fit whole map  (Home)").clicked() {
@@ -1419,6 +1422,7 @@ impl eframe::App for App {
         self.bake_ui(&ctx);
         self.settings_ui(&ctx);
         self.problems_save_dialog(&ctx);
+        self.autofill_ui(&ctx);
         self.selftest_tick(&ctx);
         if self.doc.as_ref().map_or(false, |d| d.changed) {
             ctx.request_repaint();

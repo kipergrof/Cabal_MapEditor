@@ -11,6 +11,9 @@ use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 
 pub mod bake;
+pub mod autofill;
+pub mod autofill_eval;
+mod autofill_tool;
 pub mod export;
 pub mod problems;
 pub mod server;
@@ -530,6 +533,7 @@ impl Sessions {
             }
             "map_list_models" => models(sess, &a),
             "map_bake_shadows" => bake::run(sess, &cfg, args),
+            "map_autofill_blocked" => autofill_tool::run(sess, &a, cfg.data_dir.clone()),
             "map_undo" => {
                 let r = sess.ed.undo().map_err(e2s)?;
                 Ok(vec![Out::Text(r.summary)])
@@ -913,6 +917,7 @@ pub fn tool_defs(attached: bool) -> Vec<Value> {
         tool("map_list_npcs", "List NPC markers (name, npc_id, type, position).", json!({}), &[], true),
         tool("map_list_warps", "List warp rectangles (the shipped maps have none; RECT units unverified).", json!({}), &[], true),
         tool("map_list_models", "Model table of the map (with instance counts) and optionally the .EBM files under an Object directory (default: found next to the opened map).", json!({"filter": {"type": "string"}, "object_dir": {"type": "string"}}), &[], true),
+        autofill_tool::definition(),
         tool("map_undo", "Undo the last edit (16 steps).", json!({}), &[], true),
         tool("map_redo", "Redo an undone edit.", json!({}), &[], true),
         tool("map_diff", "Summary of all changes against the file as opened.", json!({}), &[], true),

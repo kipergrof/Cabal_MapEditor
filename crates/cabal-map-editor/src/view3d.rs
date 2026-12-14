@@ -710,6 +710,7 @@ impl App {
         let r3d = self.r3d.as_mut().unwrap();
         r3d.settings = self.rsettings.clone();
         r3d.water.enabled = self.layers.water;
+        r3d.preview.clone_from(self.autofill.kinds());
         r3d.sync(doc.ver, m, &doc.stuff_names);
         let hover = pick.filter(|_| t == Tool::Select);
         let eye = self.cam.eye();

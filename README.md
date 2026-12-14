@@ -69,6 +69,7 @@ Open with File > Open, by command-line argument, or by dropping a `.mcl` on the 
 | Floor texture (T) | paint the per-face texture (base / detail / both) |
 | Colour paint (C) | colour, opacity, size, eyedropper (button or Alt+click) |
 | Colour clone (K) | drag a source rectangle, click to paste its colours |
+| Tools > Auto-fill blocked cells | proposes blocked cells from model geometry, see below |
 
 Ctrl+Z / Ctrl+Y undo/redo (16 steps), Ctrl+O open, Ctrl+S Save As, G grid, F focus selection. 3D cameras: **Free** (right-drag look, WASD/QE, Shift = x4), **Orbit** (right-drag orbit, wheel distance, middle-drag pan), game-camera preset. The 2D map tab and the minimap show the baked colour maps (the layer "Ground textures (2D)" composes the real ground instead) (wheel zoom, right/middle drag pans, Home fits). Right panel: entities, textures, changes (diff and validation), models (load status, failures), AI activity. Bottom: Problems panel (see "Map check").
 
@@ -145,6 +146,24 @@ The MCP tool `map_fix {code, ids?}` applies the quick fix of a code (undoable, r
 
 Headless: `cabal-map validate <mcl> [--tmap <file>] [--json] [--no-models]` (exit code 1 with errors; the JSON is `{"errors", "warnings", "infos", "findings": [{"severity", "code", "message", "location"}]}`), and the MCP tool `map_validate` returns the same object in the result field `structured` next to the text. Library: `cabal_map::check::check`.
 
+## Auto-fill walkability
+
+Blocked cells under walls, rocks and pillars can be proposed from the models themselves: **Tools > Auto-fill blocked cells** (needs the Data folder). Every `.ebm` mesh is placed exactly as the viewport draws it and sampled densely; each 100-unit cell is divided into 8x8 bins and a bin counts when a surface point lies inside the **height band** above the terrain at that point. A cell is proposed when the share of occupied bins reaches **min coverage**. Overhead arches and roofs above the band and flat decals below it do not block; thin vertical walls count because the surface is sampled, not its ground projection.
+
+| Parameter | Default | Meaning |
+|---|---|---|
+| band | 20 .. 400 units | height range above the terrain in which geometry blocks |
+| min coverage | 0.10 | occupied fraction of a cell |
+| fill pockets | 30 cells | uncovered pockets this small and fully enclosed by covered cells are blocked too (inside of buildings / rock masses); 0 = off |
+| skip blended / additive / alpha-tested | off | calibration found that skipping any of these loses agreement (trees and rocks are often flagged blended) |
+| include / exclude | exclude `grass`, `n_pul` | model path patterns, substring or `*` wildcard |
+
+Scope: whole map, a cell rect, or the selected entity (the cells its geometry touches). Mode **Add only** (default) never unblocks; **Replace within scope** also clears blocked cells that have no geometry. The dialog shows a live preview on the 2D map tab and in the 3D view (needs the blocked overlay on) (yellow = would block, blue = would unblock); Apply is one undo step. Only attribute bit 0x01 is touched. Models that are not solid meshes (billboards, particles, water, ...) and models that fail to load are skipped and listed.
+
+MCP: `map_autofill_blocked` (`rect` / `block` / `entities`, `band`, `min_cover`, `fill_max`, `mode` add or replace, `dry_run`, `include`, `exclude`, `skip_blend`, `skip_additive`, `skip_alpha_test`). CLI: `cabal-map autofill <mcl> [--rect | --block | --entities] [--mode add|replace] [--band lo,hi] [--min-cover F] [--fill N] [-o out.mcl] [--render prefix]`; without `-o` it only previews. `--compare` and `--sweep` score the proposal against the blocked cells already in the map.
+
+**How well it agrees.** The blocked cells of the shipped maps are hand-made, so they are the reference. Judged on flat ground within two cells of any model geometry (terrain cliffs are blocked for other reasons), the defaults reach a mean precision of 0.83 and recall of 0.76 over 12 maps of two clients (precision 0.87 / recall 0.63 over all cells near any model; per map numbers and the parameter sweep in `docs/autofill.md`). Trees are the main source of false proposals (crowns are wider than the blocked area around the trunk) and designer margins around rocks and forests are missed: treat the result as a proposal, preview it, and use "Add only".
+
 ## Safety model
 
 - The opened file is never overwritten, in the GUI and through MCP.
@@ -184,6 +203,7 @@ All tools take an optional `map` (session id from `map_open`, default: the last 
 | `map_move_entity`, `map_rotate_entity`, `map_scale_entity`, `map_clone_entity`, `map_delete_entity` | Edit one placed model |
 | `map_clear` | Empty whole sections: entities, npcs, stepables, warps, mobs, sounds |
 | `map_prune_models` | Drop model table entries nothing uses (references renumbered) |
+| `map_autofill_blocked` | Propose/apply blocked cells from model geometry: `rect`/`block`/`entities`, `band`, `min_cover`, `fill_max`, `mode` add or replace, `dry_run`, `include`, `exclude`, `skip_blend`, `skip_additive`, `skip_alpha_test` (one undo step) |
 | `map_set_blocked` | Set/clear attribute bits on a rect: `bit` is a mask (several bits per call), `all_bits` covers all five defined bits |
 | `map_set_height`, `map_flatten`, `map_smooth` | Terrain height edits (mesh vertices follow) |
 | `map_set_water` | Water: `level` (ReflectLevel), `color` (`#AARRGGBB`), `operation`, `bump`, `speed` |
@@ -213,6 +233,7 @@ The GUI's control endpoint is newline-delimited JSON on `127.0.0.1` only (defaul
     cabal-map export-tmap <mcl> --base <tmap> -o <out>
     cabal-map to-map <mcl> [--out <dir>] [--data <original-editor Data dir>] [--keep-shop] [--overwrite]
     cabal-map bake <mcl> -o <out.mcl> [--before <old.mcl>] [--mode relight|full] [--scope changes|whole|rect|entities] [--dry-run] [--preview out.png] ...   (cabal-map bake --help)
+    cabal-map autofill <mcl> [--rect x0,z0,x1,z1 | --block N | --entities id,..] [--mode add|replace] [--band lo,hi] [--min-cover F] [--fill N] [--no-default-exclude] [-o out.mcl] [--compare | --sweep]
     cabal-map mcp [--attach | --headless] [--allow-overwrite]
     cabal-map settings
 
@@ -242,7 +263,7 @@ Opens a real window, drives the tool code paths, the control endpoint, saving an
     cargo test --release --jobs 8                       # synthetic fixtures, no game files needed
     scripts\test-with-data.ps1 -Data <client Data> [-Samples <original .map folder>] [-Textures <texture library>]
 
-Format notes: `docs/mcl-format.md`, `docs/ebm-format.md`, `docs/map-format.md`, `docs/server-data-format.md`, `docs/lightmap-bake.md`. The server-data tests that read real files need `CABAL_SERVER_DATA` (and `CABAL_DATA` for the map alignment check); without them they print `skipped` and pass. See `CONTRIBUTING.md` and `CHANGELOG.md`.
+Format notes: `docs/mcl-format.md`, `docs/ebm-format.md`, `docs/map-format.md`, `docs/server-data-format.md`, `docs/lightmap-bake.md`; auto-fill calibration: `docs/autofill.md`. The server-data tests that read real files need `CABAL_SERVER_DATA` (and `CABAL_DATA` for the map alignment check); without them they print `skipped` and pass. See `CONTRIBUTING.md` and `CHANGELOG.md`.
 
 ## License
 

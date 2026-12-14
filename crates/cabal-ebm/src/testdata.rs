@@ -66,6 +66,65 @@ pub fn tiny_ebm(version: u32) -> Vec<u8> {
     b
 }
 
+/// Axis-aligned box `lo..hi` as 12 triangles (model space), for footprint tests.
+pub fn box_geometry(lo: [f32; 3], hi: [f32; 3]) -> (Vec<[f32; 3]>, Vec<[u16; 3]>) {
+    let v: Vec<[f32; 3]> = (0..8).map(|k| [if k & 1 == 0 { lo[0] } else { hi[0] }, if k & 2 == 0 { lo[1] } else { hi[1] }, if k & 4 == 0 { lo[2] } else { hi[2] }]).collect();
+    let quads = [[0u16, 1, 3, 2], [4, 5, 7, 6], [0, 1, 5, 4], [2, 3, 7, 6], [0, 2, 6, 4], [1, 3, 7, 5]];
+    let tris = quads.iter().flat_map(|q| [[q[0], q[1], q[2]], [q[0], q[2], q[3]]]).collect();
+    (v, tris)
+}
+
+/// A mesh-only `.ebm` with the given geometry (one untextured material, no bones). `styles` are the header `SS_*` bits.
+pub fn mesh_ebm(version: u32, styles: u32, verts: &[[f32; 3]], tris: &[[u16; 3]]) -> Vec<u8> {
+    let mut b = vec![3u8];
+    b.extend_from_slice(&version.to_le_bytes());
+    b.push(1);
+    b.extend_from_slice(&styles.to_le_bytes());
+    f(&mut b, &[0.0, 0.0, 0.0, 1.0, 1.0, 1.0]);
+    b.extend_from_slice(&100u32.to_le_bytes());
+    b.extend_from_slice(&SIG_MATERIAL.to_le_bytes());
+    b.extend_from_slice(&1u16.to_le_bytes());
+    f(&mut b, &[1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0]);
+    s(&mut b, "");
+    b.extend_from_slice(&0i32.to_le_bytes());
+    b.push(0);
+    f(&mut b, &[0.0, 0.0]);
+    b.extend_from_slice(&(-1i32).to_le_bytes());
+    b.push(0);
+    f(&mut b, &[0.0, 0.0]);
+    b.extend_from_slice(&0u32.to_le_bytes());
+    b.extend_from_slice(&SIG_BONE.to_le_bytes());
+    b.extend_from_slice(&0u16.to_le_bytes());
+    b.extend_from_slice(&SIG_MESH.to_le_bytes());
+    b.extend_from_slice(&1u16.to_le_bytes());
+    s(&mut b, "geo");
+    f(&mut b, &IDENT);
+    f(&mut b, &IDENT);
+    b.extend_from_slice(&(-1i32).to_le_bytes());
+    b.push(0);
+    b.extend_from_slice(&(verts.len() as u16).to_le_bytes());
+    b.extend_from_slice(&(tris.len() as u16).to_le_bytes());
+    if version >= 0x3F1 {
+        s(&mut b, "");
+    }
+    for v in verts {
+        f(&mut b, &[v[0], v[1], v[2], 0.0, 1.0, 0.0, 0.0, 0.0]);
+    }
+    for t in tris {
+        for i in t {
+            b.extend_from_slice(&i.to_le_bytes());
+        }
+    }
+    b.extend_from_slice(&SIG_SKIN.to_le_bytes());
+    b.extend_from_slice(&0u16.to_le_bytes());
+    b.extend_from_slice(&SIG_ANIM.to_le_bytes());
+    b.extend_from_slice(&0u16.to_le_bytes());
+    if version == 0x3EE {
+        b.extend_from_slice(&0u16.to_le_bytes());
+    }
+    b
+}
+
 /// A cross-style billboard with an embedded 32x32 DXT1 texture.
 pub fn tiny_ebs() -> Vec<u8> {
     let mut b = vec![3u8];

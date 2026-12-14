@@ -25,6 +25,8 @@
 - Fix: `map_add_entity` / `map_add_entities` stored a doubled prefix (`Object\object\...`) for a model that was not in the table yet. Model names are relative to `Data\Object`; the name is now stored exactly as given and the `.EBM` is found at `<Data>\Object\<name>`.
 - Docs: the `.mcl` header is 132 B (0x3ED) / 136 B (0x3EE+), not 128 / 132; model paths are relative to `Data\Object`; new "Ground look" section; README lists all MCP tools.
 - Workspace version 0.2.0.
+- Auto-fill walkability from object footprints: proposes blocked cells from the real `.ebm` geometry of the placed models (height band above the terrain, minimum cell coverage, optional fill of enclosed pockets, include/exclude by model name). Tools > Auto-fill blocked cells (live 2D preview, one undo step), MCP tool `map_autofill_blocked`, CLI `cabal-map autofill` (also `--compare` / `--sweep` to calibrate against a map's own blocked cells). The preview is drawn on the 2D map and tinted into the 3D blocked overlay (yellow = would block, blue = would unblock); editor option `--shot-autofill` for screenshots, and a self-test step covers preview, apply and undo.
+- `cabal_map::place`: the entity placement math (rotation, terrain height, model-to-world) now lives in the library and is shared by the viewport and the headless tools.
 
 ## 0.1.0
 

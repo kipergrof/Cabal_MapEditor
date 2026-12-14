@@ -1,6 +1,7 @@
 //! CABAL map editor GUI: 2D/3D `.mcl` editing plus the live MCP control endpoint.
 mod app;
 mod bake_ui;
+mod autofill_ui;
 mod brush;
 mod canvas;
 mod control;
@@ -32,6 +33,8 @@ pub struct Shot {
     pub yaw_deg: f32,
     pub lift: f32,
     pub clean: bool,
+    /// `--shot-autofill`: open the auto-fill dialog around the shot cell so the preview overlay is drawn.
+    pub autofill: bool,
 }
 
 pub struct Opts {
@@ -60,6 +63,7 @@ fn parse_args() -> Result<Opts, String> {
     let mut o = Opts { shots: Vec::new(), bench: false, ground: None, align: None, file: None, port: cabal_map_tools::endpoint::DEFAULT_PORT, no_control: false, test_mode: false, no_ai_edits: false, workspace: None, data_dir: None, server_data: None, world: None, self_test: None, problems_shot: false };
     let (mut st, mut out) = (None, None);
     let mut clean = false;
+    let mut autofill = false;
     let mut i = 0;
     while i < raw.len() {
         let a = raw[i].as_str();
@@ -86,9 +90,10 @@ fn parse_args() -> Result<Opts, String> {
                 if p.len() < 3 {
                     return Err("--shot name,cellX,cellZ[,dist[,pitch[,yaw[,lift]]]]".into());
                 }
-                o.shots.push(Shot { name: p[0].to_string(), cell: (f(1, 128.0), f(2, 128.0)), dist: f(3, 3500.0), pitch_deg: f(4, -45.0), yaw_deg: f(5, 0.0), lift: f(6, 0.0), clean: false });
+                o.shots.push(Shot { name: p[0].to_string(), cell: (f(1, 128.0), f(2, 128.0)), dist: f(3, 3500.0), pitch_deg: f(4, -45.0), yaw_deg: f(5, 0.0), lift: f(6, 0.0), clean: false, autofill: false });
             }
             "--shot-clean" => clean = true,
+            "--shot-autofill" => autofill = true,
             "--align-report" => {
                 o.align = Some(PathBuf::from(val(&mut i)?));
             }
@@ -102,6 +107,7 @@ fn parse_args() -> Result<Opts, String> {
     }
     for sh in o.shots.iter_mut() {
         sh.clean = clean;
+        sh.autofill = autofill;
     }
     if let Some(s) = st {
         o.self_test = Some((s, out.ok_or("--self-test needs --out <dir>")?));

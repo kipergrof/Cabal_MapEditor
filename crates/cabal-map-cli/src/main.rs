@@ -1,5 +1,6 @@
 //! `cabal-map` CLI: headless inspection/conversion of CABAL `.mcl` maps plus the MCP server (`cabal-map mcp`).
 mod bake;
+mod autofill;
 mod mcp;
 mod spawns;
 
@@ -22,6 +23,7 @@ const USAGE: &str = "cabal-map <command>
   spawns --world N [--map <mcl>] [--species S] [--rect x0,z0,x1,z1] [--limit N]   monster spawn table of a world (server data)
   export-tmap <mcl> --base <tmap> -o <out>
   to-map <mcl> [--out <dir>] [--data <original-editor Data dir>] [--textures <dir>] [--samples <dir>] [--keep-shop] [--overwrite] [--world N]
+  autofill <mcl> [--rect|--block|--entities] [--mode add|replace] [--band lo,hi] [--min-cover F] [-o out.mcl] [--compare] [--sweep] [--render prefix]   (cabal-map autofill --help)
   mcp [--attach | --headless] [--allow-overwrite]
   bake <mcl> -o <out.mcl> [--before <old.mcl>] [--mode relight|full] [--scope changes|whole|rect|entities] [--dry-run] [--preview out.png] ...   (cabal-map bake --help)
   settings                       print the effective settings and the config file location
@@ -110,6 +112,11 @@ fn main() -> ExitCode {
             Ok(true)
         }
         "bake" => bake::run(rest, |r, f| { let a = Args::parse(r, f); (a.pos, a.opts) }, |o| settings_from(&Args { pos: Vec::new(), opts: o.to_vec() })),
+        "autofill" if rest.iter().any(|a| a == "--help") => {
+            println!("{}", autofill::USAGE);
+            Ok(true)
+        }
+        "autofill" => autofill::run(rest),
         "settings" => {
             let a = Args::parse(rest, &[]);
             let st = settings_from(&a);

@@ -386,6 +386,9 @@ pub struct Renderer3D {
     frame_no: u64,
     last_ver: u64,
     attr_hash: u64,
+    /// Autofill preview per cell (cx*256+cz): 0 none, 1 would block, 2 would unblock; tinted into the attribute overlay.
+    pub preview: Vec<u8>,
+    preview_hash: u64,
     ent_hash: u64,
     heights_dirty: bool,
     pub stats: Stats,
@@ -596,6 +599,8 @@ impl Renderer3D {
             frame_no: 0,
             last_ver: u64::MAX,
             attr_hash: 0,
+            preview: Vec::new(),
+            preview_hash: 0,
             ent_hash: u64::MAX,
             water: crate::water_gpu::WaterGpu::new(&water_device, COLOR_FMT, DEPTH_FMT),
             heights_dirty: false,
@@ -819,7 +824,7 @@ impl Renderer3D {
 
     /// Brings GPU data in line with the document (hash compares; only changed blocks / entities are re-uploaded).
     pub fn sync(&mut self, ver: u64, m: &Mcl, names: &[String]) {
-        if ver == self.last_ver {
+        if ver == self.last_ver && hash_bytes(&self.preview) == self.preview_hash {
             return;
         }
         self.last_ver = ver;
@@ -886,13 +891,20 @@ impl Renderer3D {
             self.ground_diag = GroundDiag::of(&self.ground_blocks);
         }
         let ah = hash_u32s(&m.attr);
-        if ah != self.attr_hash {
+        let ph = hash_bytes(&self.preview);
+        if ah != self.attr_hash || ph != self.preview_hash {
             self.attr_hash = ah;
+            self.preview_hash = ph;
             let mut px = vec![0u8; 256 * 256 * 4];
             for cz in 0..256 {
                 for cx in 0..256 {
                     let a = m.aget(cx, cz);
-                    let c: [u8; 4] = if a & 1 != 0 {
+                    let pv = self.preview.get(cx * 256 + cz).copied().unwrap_or(0);
+                    let c: [u8; 4] = if pv == 1 {
+                        [255, 230, 0, 190]
+                    } else if pv == 2 {
+                        [60, 140, 255, 190]
+                    } else if a & 1 != 0 {
                         [230, 30, 30, 110]
                     } else if a & 0x04 != 0 {
                         [240, 220, 40, 70]
