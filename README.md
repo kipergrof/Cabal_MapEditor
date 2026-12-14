@@ -1,6 +1,6 @@
 # CABAL Map Editor
 
-A 3D map editor for CABAL Online. It opens the game's `.mcl` map files, shows them with the real `.ebm` models and `.ebs` billboards from your client, lets you edit terrain, walkability, colours, textures and objects with undo/redo, and exports the result as `.mcl`, as a synced server tile map, or as a source `.map` for the original map editor. A built-in MCP server lets an AI assistant look at and edit the same map you have open.
+A 3D map editor for CABAL Online. It opens the game's `.mcl` map files, shows them with the real `.ebm` models and `.ebs` billboards from your client, creates new empty maps, lets you edit terrain, walkability, colours, textures and objects with undo/redo, and exports the result as `.mcl`, as a synced server tile map, or as a source `.map` for the original map editor. A built-in MCP server lets an AI assistant look at and edit the same map you have open.
 
 > **Legal note.** This is an unofficial fan tool. It is not affiliated with, endorsed by or connected to the publisher or developer of CABAL Online. It needs **your own game client files** (the `Data` folder); no game data, models, textures or maps are distributed with it or in this repository.
 
@@ -58,7 +58,7 @@ Example:
 
 ## Controls
 
-Open with File > Open, by command-line argument, or by dropping a `.mcl` on the window. The opened file is never overwritten: **Save As** writes a new file.
+File > New map... makes a flat map (see "New maps"). Open with File > Open, by command-line argument, or by dropping a `.mcl` on the window. The opened file is never overwritten: **Save As** writes a new file.
 
 | Tool (hotkey) | Use |
 |---|---|
@@ -145,6 +145,11 @@ Thresholds were calibrated on all original maps of a 2011-era client and an EP39
 The MCP tool `map_fix {code, ids?}` applies the quick fix of a code (undoable, refused while AI edits are off).
 
 Headless: `cabal-map validate <mcl> [--tmap <file>] [--json] [--no-models]` (exit code 1 with errors; the JSON is `{"errors", "warnings", "infos", "findings": [{"severity", "code", "message", "location"}]}`), and the MCP tool `map_validate` returns the same object in the result field `structured` next to the text. Library: `cabal_map::check::check`.
+## New maps
+
+File > New map..., `cabal-map new` and the MCP tool `map_new` create a flat 256x256-cell `.mcl` (all walkable or with a blocked border) with ground textures from your own image files (PNG, BMP, DXT1 DDS) and/or a **texture donor**: any existing `.mcl` whose texture table (and light, fog, water) is copied. With neither, a generated grass texture is used. The result is a normal open document: height, flatten, smooth, colour, face texture and entity tools work, **Save As** writes it, `validate` is clean and the `.map` export works. A matching server walk map needs no template (`Export server tmap...` from a base file still works, or `cabal-map new --tmap-out`).
+
+The colour map of a new map is the neutral colour the game leaves the texture unchanged with (RGB 131,129,131; half range), so the editor's 2D and 3D views show it grey; `cabal-map render --kind textured` shows the ground textures. Generated maps are **not verified in the real client** and need an `xdata.enc` entry like any map with a changed header; details and the list of guessed fields: `docs/mcl-format.md`.
 
 ## Auto-fill walkability
 
@@ -204,6 +209,8 @@ Modes:
 - **Headless** (`--headless`, or no GUI running): maps live in the `cabal-map` process; `map_save` writes new files under the workspace.
 - **Attached** (`--attach`; the default when the GUI is running): every tool call is forwarded to the GUI and runs on the document you are looking at, in the same undo history. Extra tools `map_focus` / `map_select` move your view; `map_view {"screenshot": true}` returns the real 3D viewport. The "Allow AI edits" switch in the status bar (or `--no-ai-edits`) makes edit tools fail while read tools keep working.
 
+`map_new` arguments (all optional): `version`, `height`, `border`, `textures` (file paths), `texture_size`, `donor` (+ `donor_textures`, `donor_environment`), `base_texture`; it opens the new map as the current document (in attached mode: in the editor, like `map_open`).
+
 Model tools (work without an open map, headless or attached):
 
 | Tool | Use |
@@ -211,7 +218,7 @@ Model tools (work without an open map, headless or attached):
 | `models_search` | `query` (all words), `folder`, `kind` (mesh / billboard), `size` (small ... huge), `in_map`, `limit`, `offset`: paths relative to `Data\Object` (the form `map_add_entity` takes) with kind, triangles and bounds size. Without arguments it lists the top-level folders |
 | `model_thumbnail` | `path` (+ `size`): PNG of one model so the assistant can look at it. Attached: rendered by the editor's GPU renderer (billboards included); headless: software rasteriser, meshes only |
 
-Typical flow: `map_open`, `map_view`, edits, `map_diff`, `map_validate`, `map_save` (with `tmap_base` to also write the synced server tmap), `map_export_map`.
+Typical flow: `map_open` (or `map_new`), `map_view`, edits, `map_diff`, `map_validate`, `map_save` (with `tmap_base` to also write the synced server tmap), `map_export_map`.
 
 ### MCP tools
 
@@ -220,6 +227,7 @@ All tools take an optional `map` (session id from `map_open`, default: the last 
 | Tool | Purpose |
 |---|---|
 | `map_open` | Open a `.mcl` in memory (never modified); returns a session id |
+| `map_new` | Create a flat 256x256-cell map (ground textures from files and/or a donor `.mcl`, optional blocked border) and open it as a session; unsaved until `map_save` |
 | `map_info` | Header, counts, height range, blocked cells, undo depth |
 | `map_view` | Top-down PNG of a rect/block: `overlays` (blocked, grid, entities, npcs, warps, water), `kind` (view, heightmap, attr), `ground: true` for the composed ground look (default: colour map only); a rect end of 256 is read as 255. Attached: `screenshot: true` returns the real 3D viewport |
 | `map_get_cells` | Text grid of walkable/blocked cells (max 4096 cells) with a height summary |
@@ -251,6 +259,7 @@ The GUI's control endpoint is newline-delimited JSON on `127.0.0.1` only (defaul
 
 ## CLI
 
+    cabal-map new --out <file.mcl> [--version 0x3EF] [--height H] [--texture <png|bmp|dds>]... [--texture-size N] [--donor <map.mcl> [--donor-textures 1,2] [--no-donor-env]] [--base N] [--border] [--tmap-out <file>] [--overwrite]
     cabal-map info <mcl>
     cabal-map roundtrip <mcl...> | --all <dir>
     cabal-map validate <mcl> [--tmap <worldN-tmap.bin>] [--json] [--no-models]
@@ -267,7 +276,7 @@ The shared flags from the configuration table work on every command that needs t
 
 ## Rendering and performance
 
-Terrain: one mesh per 32x32-cell block (four vertices per cell), frustum culled. The ground is drawn as the client does: tile1/tile2 textures from the map (texture array, mip-mapped, 16x anisotropic, UVs from the map's own meshes) blended by the per-vertex alpha, then the baked colour map combined with add-signed (`tile + colourmap - 0.5`). The viewport toggle `3D ground` switches between textured, colour map only and flat; face-texture, height and colour edits update only the affected blocks. Cells with unusable mesh data fall back to the colour map; the status text counts such blocks. See `docs/mcl-format.md`, "Ground look". Models: real `.ebm` meshes (mip-mapped, anisotropic) with the client's alpha modes (opaque, alpha test, blend, additive), loaded on background threads with an LRU GPU budget (default 768 MB); failed models stay as grey boxes and are listed with the reason in the Models tab. Placement follows the client's transform (S * R(quaternion) * T, terrain height added to Y). On an NVIDIA RTX 5070, the heaviest EP39 map (21.7k entities) renders the default whole-map view in about 1.3 ms of render + GPU time (textured ground included).
+Terrain: one mesh per 32x32-cell block (four vertices per cell), frustum culled. The ground is drawn from the map data: tile1/tile2 textures from the map (texture array, mip-mapped, 16x anisotropic, UVs from the map's own meshes) blended by the per-vertex alpha, then the baked colour map combined with modulate-by-two (`tile * colourmap * 2`; add-signed is an option in the 2D/CLI preview). The viewport toggle `3D ground` switches between textured, colour map only and flat; face-texture, height and colour edits update only the affected blocks. Cells with unusable mesh data fall back to the colour map; the status text counts such blocks. See `docs/mcl-format.md`, "Ground look". Models: real `.ebm` meshes (mip-mapped, anisotropic) with the client's alpha modes (opaque, alpha test, blend, additive), loaded on background threads with an LRU GPU budget (default 768 MB); failed models stay as grey boxes and are listed with the reason in the Models tab. Placement follows the client's transform (S * R(quaternion) * T, terrain height added to Y). On an NVIDIA RTX 5070, the heaviest EP39 map (21.7k entities) renders the default whole-map view in about 1.3 ms of render + GPU time (textured ground included).
 
 ## Self-test
 

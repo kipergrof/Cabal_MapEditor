@@ -92,6 +92,9 @@ fn combine_modes() {
     assert_eq!(combine(Combine::AddSigned, [0.9; 3], [0.9; 3]), [1.0; 3]);
     assert_eq!(combine(Combine::AddSigned, [0.1; 3], [0.1; 3]), [0.0; 3]);
     assert!((combine(Combine::Modulate, [0.5; 3], [0.5; 3])[0] - 0.25).abs() < 1e-6);
+    let c2 = combine(Combine::Modulate2x, t, [128.0 / 255.0; 3]);
+    assert!((0..3).all(|k| (c2[k] - t[k]).abs() < 0.01), "neutral map keeps the tile");
+    assert_eq!(combine(Combine::Modulate2x, [0.9; 3], [0.9; 3]), [1.0; 3]);
 }
 
 #[test]

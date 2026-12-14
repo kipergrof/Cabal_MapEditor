@@ -129,8 +129,8 @@ fn grid_line(cell: vec2<f32>, fw: vec2<f32>, period: f32, width_px: f32) -> f32 
   if (g.flags.z > 1.5) {
     base = vec3<f32>(0.42);
   } else if (g.flags.z < 0.5 && valid) {
-    // the client combines tile and colour map with D3DTOP_ADDSIGNED: tile + (map - 0.5)
-    base = clamp(mix(t1, t2, i.alpha) + cm - vec3<f32>(0.5), vec3<f32>(0.0), vec3<f32>(1.0));
+    // MODULATE2X: tile * map * 2 (0x80 neutral); add-signed crushed shadowed maps to black
+    base = clamp(mix(t1, t2, i.alpha) * cm * 2.0, vec3<f32>(0.0), vec3<f32>(1.0));
     // the colour map already carries the baked slope light and shadows: no second shading
     shade = 1.0;
   }

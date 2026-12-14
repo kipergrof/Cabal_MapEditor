@@ -8,7 +8,7 @@ use cabal_map::edit::Rect;
 use cabal_map::mcl::{client_block_md5, md5_field, Mcl};
 use cabal_map::render::{self, ViewOptions};
 use cabal_map::check::{text_lines, CheckOptions, ModelStatus};
-use cabal_map::validate::{validate_with, Severity};
+use cabal_map::validate::{validate, validate_with, Severity};
 use cabal_map_tools::problems::{findings_json, ModelProbe};
 use cabal_map::Tmap;
 use cabal_map_tools::settings::{self, Settings};
@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 const USAGE: &str = "cabal-map <command>
+  new --out <file.mcl> [--version 0x3EF] [--height H] [--texture <png|bmp|dds>]... [--texture-size N] [--donor <map.mcl> [--donor-textures 1,2] [--no-donor-env]] [--base N] [--border] [--tmap-out <file>] [--overwrite]
   info <mcl>
   roundtrip <mcl...> | --all <dir>
   validate <mcl> [--tmap <file>] [--json] [--no-models]   (model files are checked when the Data folder is known)
@@ -100,6 +101,7 @@ fn main() -> ExitCode {
     };
     let rest = &raw[1..];
     let r = match cmd.as_str() {
+        "new" => cmd_new(rest),
         "info" => cmd_info(rest),
         "roundtrip" => cmd_roundtrip(rest),
         "validate" => cmd_validate(rest),
@@ -163,6 +165,47 @@ fn toml_text(s: &Settings) -> String {
 
 fn need<'a>(a: &'a Args, what: &str) -> Result<&'a str, String> {
     a.pos.first().map(|s| s.as_str()).ok_or_else(|| format!("missing {}\n{}", what, USAGE))
+}
+
+fn cmd_new(rest: &[String]) -> Result<bool, String> {
+    use cabal_map_tools::new_map::{parse_id_list, parse_version, NewMapArgs, CAVEAT};
+    let a = Args::parse(rest, &["--border", "--overwrite", "--no-donor-env"]);
+    let out = PathBuf::from(a.get(&["--out", "-o"]).ok_or("missing --out <file.mcl>")?);
+    let mut n = NewMapArgs::default();
+    if let Some(v) = a.get(&["--version"]) {
+        n.version = parse_version(v)?;
+    }
+    if let Some(h) = a.get(&["--height"]) {
+        n.height = h.parse().map_err(|_| "bad --height".to_string())?;
+    }
+    n.border = a.has("--border");
+    n.donor_env = !a.has("--no-donor-env");
+    n.textures = a.opts.iter().filter(|(k, _)| k == "--texture").filter_map(|(_, v)| v.clone()).map(PathBuf::from).collect();
+    n.texture_size = a.get(&["--texture-size"]).map(|s| s.parse().map_err(|_| "bad --texture-size".to_string())).transpose()?;
+    n.donor = a.get(&["--donor"]).map(PathBuf::from);
+    n.donor_textures = a.get(&["--donor-textures"]).map(parse_id_list).transpose()?;
+    n.base_texture = a.get(&["--base"]).map(|s| s.parse().map_err(|_| "bad --base".to_string())).transpose()?;
+    let st = settings_from(&a);
+    let cfg = st.to_config(false);
+    let tmap_out = a.get(&["--tmap-out"]).map(PathBuf::from);
+    for t in std::iter::once(&out).chain(tmap_out.iter()) {
+        cabal_map_tools::check_write_target(&cfg, t, &n.donor.iter().map(|p| p.as_path()).collect::<Vec<_>>())?;
+        if t.exists() && !a.has("--overwrite") {
+            return Err(format!("{} exists (use --overwrite)", t.display()));
+        }
+    }
+    let m = n.build()?;
+    let name = out.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
+    let bytes = m.to_bytes(&name);
+    std::fs::write(&out, &bytes).map_err(|e| format!("{}: {}", out.display(), e))?;
+    let errs = validate(&m, None, None).iter().filter(|i| i.severity == Severity::Error).count();
+    println!("wrote {} ({} bytes, version 0x{:x}, {} textures, validation errors {})", out.display(), bytes.len(), m.header.version, m.textures.len(), errs);
+    if let Some(t) = tmap_out {
+        Tmap::new_empty(&m.attr).save(&t).map_err(|e| e.to_string())?;
+        println!("wrote {}", t.display());
+    }
+    println!("{CAVEAT}");
+    Ok(errs == 0)
 }
 
 fn cmd_info(rest: &[String]) -> Result<bool, String> {
@@ -282,8 +325,12 @@ fn cmd_render(rest: &[String]) -> Result<bool, String> {
         "view" => {
             let (ov, marks) = spawns::overlay_marks(&a, path, a.get(&["--overlay"]).unwrap_or(""))?;
             let mut o = ViewOptions { size, ground: a.has("--ground"), marks, ..Default::default() }.with_overlays(&ov).map_err(|e| e.to_string())?;
-            if a.get(&["--ground-combine"]) == Some("modulate") {
-                o.combine = cabal_map::ground::Combine::Modulate;
+            match a.get(&["--ground-combine"]) {
+                Some("modulate") => o.combine = cabal_map::ground::Combine::Modulate,
+                Some("modulate2x") => o.combine = cabal_map::ground::Combine::Modulate2x,
+                Some("addsigned") => o.combine = cabal_map::ground::Combine::AddSigned,
+                None => {}
+                Some(c) => return Err(format!("--ground-combine '{c}' (addsigned|modulate2x|modulate)")),
             }
             let v = render::render_view(&m, rect, &o).map_err(|e| e.to_string())?;
             for (n, c, k) in &v.legend {

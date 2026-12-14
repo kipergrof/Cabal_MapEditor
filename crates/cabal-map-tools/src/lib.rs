@@ -18,6 +18,7 @@ pub mod export;
 pub mod problems;
 pub mod server;
 pub mod modeldb;
+pub mod new_map;
 pub mod settings;
 
 const MAX_VIEW: u32 = 1280;
@@ -137,7 +138,7 @@ fn content(o: Out) -> Option<Value> {
 
 // ---- argument helpers ----------------------------------------------------------------------------------------
 
-struct A<'a>(&'a Value);
+pub(crate) struct A<'a>(pub(crate) &'a Value);
 
 impl<'a> A<'a> {
     fn str(&self, k: &str) -> Option<&'a str> {
@@ -296,6 +297,9 @@ impl Sessions {
         }
         if name == "map_open" {
             return self.open(&a);
+        }
+        if name == "map_new" {
+            return self.new_map(&a);
         }
         if name == "map_save" {
             return self.save(&a);
@@ -685,7 +689,7 @@ fn parse_colour(v: Option<&Value>) -> Result<[u8; 3], String> {
     }
 }
 
-fn info_text(s: &Session) -> String {
+pub(crate) fn info_text(s: &Session) -> String {
     let m = &s.ed.mcl;
     let h = &m.header;
     let (u, r) = s.ed.undo_depth();
@@ -889,6 +893,7 @@ pub fn tool_defs(attached: bool) -> Vec<Value> {
     let v3 = |d: &str| json!({"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3, "description": d});
     let mut v = vec![
         tool("map_open", "Open a .mcl map in memory (the file is never modified). Returns a session id and a summary.", json!({"path": {"type": "string", "description": "path of the .mcl file"}}), &["path"], false),
+        tool("map_new", "Create a new flat 256x256-cell map (valid .mcl, not loaded in the real client yet) and open it as the current map. Ground textures come from image files (PNG/BMP/DXT1 DDS) and/or a donor .mcl; with neither, a procedural grass texture is used. Edit and save it like any opened map.", json!({"version": {"description": "0x3ED, 0x3EE or 0x3EF (default 0x3EF), number or string"}, "height": {"type": "number", "description": "terrain height of the whole map (default 0)"}, "border": {"type": "boolean", "description": "block the outermost cell ring"}, "textures": {"type": "array", "items": {"type": "string"}, "description": "ground texture files (PNG, BMP or DXT1 DDS); the first is the base texture unless base_texture is set"}, "texture_size": {"type": "integer", "description": "edge length of converted images: 16, 32, ..., 512 (default: nearest power of two of the image)"}, "donor": {"type": "string", "description": "existing .mcl whose textures (and environment) are copied; never modified"}, "donor_textures": {"type": "array", "items": {"type": "integer"}, "description": "donor texture ids to take (default: its whole table)"}, "donor_environment": {"type": "boolean", "description": "also copy the donor's light, fog, reflect level and water (default true)"}, "base_texture": {"type": "integer", "description": "texture id of the ground layer (default: first non-empty)"}}), &[], false),
         tool("map_info", "Header and counts of the open map: entities, models, NPCs, warps, textures, height range, blocked cells, undo depth.", json!({}), &[], true),
         tool(
             "map_view",

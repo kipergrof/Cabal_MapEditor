@@ -37,7 +37,7 @@ pub struct ViewOptions {
 
 impl Default for ViewOptions {
     fn default() -> Self {
-        ViewOptions { size: 768, blocked: false, grid: false, entities: false, npcs: false, warps: false, water: false, ground: false, combine: Combine::AddSigned, marks: Vec::new() }
+        ViewOptions { size: 768, blocked: false, grid: false, entities: false, npcs: false, warps: false, water: false, ground: false, combine: Combine::Modulate2x, marks: Vec::new() }
     }
 }
 

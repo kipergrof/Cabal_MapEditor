@@ -15,16 +15,19 @@ pub const MAX_TEX: usize = 512;
 /// How the baked colour map and the tile texture are combined.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Combine {
-    /// D3DTOP_ADDSIGNED: `tex + (map - 0.5)`, clamped. The client's choice (see docs/mcl-format.md).
+    /// D3DTOP_ADDSIGNED: `tex + (map - 0.5)`, clamped. Alternative to the default, see docs/mcl-format.md.
     AddSigned,
     /// Plain `tex * map`; kept only to compare against the data.
     Modulate,
+    /// D3DTOP_MODULATE2X: `tex * map * 2`, clamped (0x80 is neutral). Default.
+    Modulate2x,
 }
 
 pub fn combine(mode: Combine, tex: [f32; 3], map: [f32; 3]) -> [f32; 3] {
     match mode {
         Combine::AddSigned => [(tex[0] + map[0] - 0.5).clamp(0.0, 1.0), (tex[1] + map[1] - 0.5).clamp(0.0, 1.0), (tex[2] + map[2] - 0.5).clamp(0.0, 1.0)],
         Combine::Modulate => [tex[0] * map[0], tex[1] * map[1], tex[2] * map[2]],
+        Combine::Modulate2x => [(tex[0] * map[0] * 2.0).min(1.0), (tex[1] * map[1] * 2.0).min(1.0), (tex[2] * map[2] * 2.0).min(1.0)],
     }
 }
 

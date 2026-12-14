@@ -38,7 +38,7 @@ What the 3D viewport and `cabal-map render --ground` draw (`crates/cabal-map/src
 - Each Mesh1 vertex carries an alpha byte in its diffuse. It is the weight of **tile2**: 0 = tile1 only, 255 = tile2 only; the colour is `lerp(tile1, tile2, alpha/255)` with the alpha interpolated over the cell. Evidence from the data (worlds of both clients): along the edge of a blended patch, the neighbouring tile2-only cell uses tile2's texture where the edge alpha is 255 and tile1's texture where it is 0 (e.g. 8217 vs 90 and 15568 vs 173 edges in one map, other maps alike). Cells without a Mesh1 face show tile2 only.
 - Vertex UVs are used as stored (units = texture repeats): `(x, 32 - z)` in cell units of the block for CoordSize 1 and `(x/2, 32.5 - z/2)` for CoordSize 2; textures wrap. Each cell's four corner UVs are read back from its two triangles, so no scale is assumed.
 - Map textures are DXT1 (128, 256 or 512 px, no mips); mip chains are generated on load.
-- Colour map combine: `result = clamp(tile + (colourmap - 0.5))`, i.e. D3DTOP_ADDSIGNED (0x80 is neutral). Plain modulate (`tile * colourmap`) would make every map dark: colour maps average 0.28-0.44 luminance and at most 6 % of the cells exceed 0.75, while a sand map with a 0.51 mean tile and a 0.39 mean colour map gives 0.41 (add-signed) vs 0.20 (modulate). Modulate-by-two gives about the same averages as add-signed, so the data alone cannot rule it out.
+- Colour map combine (default): `result = clamp(tile * colourmap * 2)`, i.e. D3DTOP_MODULATE2X (0x80 is neutral); `--ground-combine addsigned` gives `tile + (colourmap - 0.5)`. Both are inferences from the data, not read from the client. Measured on 39 shipped maps (ground pixels): add-signed pushes 16 % of the pixels to black (up to 20-47 % on shadowed maps, destroying the texture there), modulate-by-two 4.8 % (0-5 % on the same maps); on bright maps the two give similar means, modulate-by-two with a little more contrast. A baked light map that erases the ground texture in shadow is unlikely to be intended, hence modulate-by-two. Plain modulate (`tile * colourmap`) would make every map dark: colour maps average 0.28-0.44 luminance and at most 6 % of the cells exceed 0.75, while a sand map with a 0.51 mean tile and a 0.39 mean colour map gives 0.41 (add-signed) vs 0.20 (modulate). The averages of modulate-by-two and add-signed are similar.
 - Cells whose faces use a NULL / non-DXT1 texture, or whose mesh does not map onto the cell grid, fall back to the colour map alone. In the 2011-era client 49 blocks (world 19) do; in an EP39 client 177 blocks (worlds 19, 66, 67) do.
 
 ## Water
@@ -60,6 +60,44 @@ Water is not a mesh in the `.mcl`. It is made of three things:
 - Cell = 100 units, block = 32x32 cells = 3200 units, 8x8 blocks = 256x256 cells = 25600 units. Block `bx = x/3200`, `bz = z/3200`. The height grid has 257 corner points; block j covers `[bx*32..bx*32+32][bz*32..bz*32+32]` inclusive (edges shared).
 - Terrain mesh vertices are the height-grid samples; the mesh is derived from the height field plus the per-face texture.
 - Cell attribute bits: 0x01 blocked, 0x02 no-battle, 0x04 town, 0x08 low attack, 0x10 high attack. Walkability uses the attribute grid only, not heights or object geometry.
+
+## Terrain meshes (what the generator writes)
+
+`cabal_map::terrain_mesh` rebuilds the meshes of a block from per-cell data: tile1 (detail), tile2 (base), a vertex alpha grid and the height grid. Rules, all measured on the shipped maps:
+
+- Mesh2 (base, PT) has two triangles for every cell with a tile2 texture; a full block is 33x33 = 1089 vertices and 2048 faces. Mesh1 (detail, PCT) has faces only where tile1 is set; a block without any has `exists = 0` and no further data (otherwise `exists = 0xFFFFFFFF`).
+- Cell (x0..x1, z0..z1) = triangles (x0,z0) (x1,z1) (x1,z0) and (x0,z0) (x0,z1) (x1,z1): always the same diagonal, as the height interpolation assumes.
+- Vertex Y is the height grid value at that corner. Vertices are shared between faces of the same texture; a corner used by two textures exists once per texture (the attribute sort of the original pipeline leaves it that way). Faces are grouped by texture id, `texIdx` is the set of ids in use.
+- Mesh1 diffuse = the corner's alpha (weight of tile2/base, see "Ground look") in all four bytes.
+- UV (block-local cell coordinates lx, lz = 0..32): CoordSize 2 = (lx/2, 32.5 - lz/2), one texture repeat per 2x2 cells. This holds for every face of all 129 verified maps. CoordSize 1 = (lx, 32 - lz) is the original editor's alternative and never occurs in shipped data.
+- Block bounds `vMin`/`vMax` = bounding box of all vertices of both meshes; all zero for a block without faces.
+- Not reproduced: the vertex and face *order* of the shipped files (a vertex-cache optimiser output). The generated order is cell order. Byte-identical blocks therefore only occur when the geometry is trivial (151 of 8256 blocks).
+
+Verification (`mesh_regeneration_matches_real_maps`, needs `CABAL_DATA`): tile layers, alpha and heights are read back from the meshes of each real map and the meshes are regenerated. Compared order-independently (vertex multiset, triangle multiset with texture, texture set, existence): **8256 of 8256 blocks equal** (31 maps of a 2011-era client, 98 of an EP39 client). Block bounds equal in all but 6 blocks of 4 maps, where the stored Y range is stale relative to the file's own vertices. The `.map -> .mcl` forward model in `cabal-mapfile` produces the same result from a converted `.map` (checked on 7 worlds).
+
+## New maps
+
+`Mcl::new_empty` (library), `cabal-map new`, MCP `map_new` and File > New map... build a flat map:
+
+| Part | Value | Basis |
+|---|---|---|
+| size | 256x256 cells, 64 blocks, 257x257 height grid, index (0,0), terrain count 1 | fixed by the format; every shipped map is this size |
+| heights / attr | one chosen height / all walkable (optional blocked outer ring = attr 1) | |
+| terrain meshes | generator above, base texture on every cell, no detail layer | measured |
+| textures | `[NULL]` + donor textures + image files (DXT1, full mip chain, header as in shipped textures); no source = generated grass | measured |
+| colour maps | 64 identical 256x256 DXT1 images, no mips, every pixel RGB565 0x8410 | measured, see below |
+| env objects | one entry: empty name, times 0, frequency 1, intensity 0 | the most common entry (22 of 129 maps) |
+| light | directional, diffuse/specular/ambient white, direction (0.41, -0.91, 0); unused fields 0 | shipped lights are the same up to uninitialised struct padding |
+| fog | start 0, end 0, colour 0xFFC2ECFA | all shipped maps have 0/0; colour is arbitrary |
+| stuffs, NPCs, stepables, warps, entities, mob codes, ambience sets | empty | |
+| sound / ambience maps | all 0 | |
+| header md5 | computed on save from the file name | as for edited maps |
+
+Neutral colour map. The colour map is the baked light and colour; the game multiplies it with the ground texture. In shipped maps the values on plainly lit ground sit between 88 and 176 (medians of whole maps: 90-160, e.g. 152/144/128, 152/176/176, 128/128/128), never near white, and three EP39 maps are 99% / 70% / 69% a single value that decodes to (131,129,131) = RGB565 `0x8410` (the DXT1 block `10 84 10 84 00 00 00 00`). That value is the unlit "no change" colour: half range, i.e. the stage works like MODULATE2X (texture x colour x 2) and 0x8410 leaves the texture as it is. Add-signed agrees on the neutral point (0x80), so a new map looks the same under both. Writing white (255) instead would double the brightness.
+
+Fields whose value had to be guessed (no shipped map pins them; test in the game): reflect level (water plane height; set to height - 50), water block (operation 4, colour 0, bump 0.1, speed 0.04; shipped colour fields are uninitialised noise), fog colour, light direction, the single empty env object, and the whole file being accepted by the client (it also needs an `xdata.enc` entry for bytes [40, 552)). Loading a generated map in the real client has not been tested.
+
+Server walk map: `Tmap::new_empty(attr)` needs no template. Each tile record is a context (0, tile, tx, ty, 0, 1; tile = ty*16+tx), nine neighbour lists of tile ids (3x3 neighbourhood; W, E, N, S edge strips; NW, NE, SW, SE corners; each count + ids + a trailing copy of the count in a 648-byte slot) and 256 cell dwords. Headers and lists are identical to 9 shipped tmaps byte for byte (`real_tmap_layout_matches_when_a_sample_is_given`, `CABAL_TMAP_DIR`).
 
 ## Checksums
 

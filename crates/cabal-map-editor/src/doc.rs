@@ -33,6 +33,8 @@ pub struct Doc {
     pub path: PathBuf,
     pub name: String,
     pub modified: bool,
+    /// generated map that has never been written to disk: counts as modified until saved
+    pub unsaved: bool,
     pub changed: bool,
     pub ver: u64,
     hashes: Hashes,
@@ -59,14 +61,29 @@ impl Doc {
         let mut sess = Sessions::new(cfg);
         let args = json!({"path": path.to_string_lossy()});
         call_tool("map_open", &args, &mut sess)?;
-        let id = sess.last.clone().ok_or("open failed")?;
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        Doc::from_session(sess, path.to_path_buf(), name, ctx)
+    }
+
+    /// A freshly generated map (`map_new` arguments); it has no file until Save As.
+    pub fn new_map(args: &Value, cfg: Config, ctx: &egui::Context) -> Result<Doc, String> {
+        let mut sess = Sessions::new(cfg);
+        call_tool("map_new", args, &mut sess)?;
+        let mut d = Doc::from_session(sess, PathBuf::from(cabal_map_tools::new_map::NEW_MAP_SOURCE), "new_map.mcl".into(), ctx)?;
+        d.unsaved = true;
+        d.modified = true;
+        Ok(d)
+    }
+
+    fn from_session(sess: Sessions, path: PathBuf, name: String, ctx: &egui::Context) -> Result<Doc, String> {
+        let id = sess.last.clone().ok_or("open failed")?;
         let mut d = Doc {
             sess,
             id,
-            path: path.to_path_buf(),
+            path,
             name,
             modified: false,
+            unsaved: false,
             changed: true,
             ver: 0,
             hashes: Hashes { color: vec![0; BLOCKS], ..Default::default() },
@@ -186,7 +203,7 @@ impl Doc {
             self.feet = mcl.entities.iter().enumerate().map(|(i, e)| foot(mcl, i, e, &self.stuff_names)).collect();
         }
         let ed = &self.sess.sessions[&self.id].ed;
-        self.modified = !ed.diff().is_empty();
+        self.modified = self.unsaved || !ed.diff().is_empty();
     }
 
     /// Brings the composed 2D ground images in line with the document; at most `budget` blocks per call.
@@ -215,7 +232,7 @@ impl Doc {
             done += 1;
             g.refresh_block(mcl, j);
             self.ground_keys[j] = key;
-            if let Some(img) = g.block_image(mcl, j, Combine::AddSigned) {
+            if let Some(img) = g.block_image(mcl, j, Combine::Modulate2x) {
                 let ci = ColorImage::from_rgb([img.w, img.h], &img.rgb);
                 match &mut self.ground_tex[j] {
                     Some(t) => t.set(ci, TextureOptions::LINEAR),

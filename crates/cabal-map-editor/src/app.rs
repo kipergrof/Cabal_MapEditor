@@ -149,6 +149,7 @@ pub struct App {
     pub title: String,
     pub close_ok: bool,
     pub export: crate::export::ExportState,
+    pub new_map: crate::new_map_ui::NewMapState,
     pub settings: Settings,
     pub settings_dlg: Option<crate::settings_ui::Draft>,
     pub problems: crate::problems::ProblemsState,
@@ -268,6 +269,7 @@ impl App {
             title: String::new(),
             close_ok: false,
             export: crate::export::ExportState::default(),
+            new_map: Default::default(),
             settings,
             settings_dlg: None,
             problems: Default::default(),
@@ -304,21 +306,26 @@ impl App {
         self.msg = (m.into(), err);
     }
 
+    /// Makes `d` the current document and resets everything that belongs to the previous one.
+    pub fn adopt_doc(&mut self, d: Doc) {
+        self.doc = Some(d);
+        self.selected = None;
+        self.press = None;
+        self.view.fit = true;
+        self.issues = None;
+        self.problems.reset_for_new_doc();
+        self.ebm = None;
+        self.ebm_rx = None;
+        self.last_saved = None;
+        self.mini.fit = true;
+        self.cam.init = false;
+        self.reset_models();
+    }
+
     pub fn open_path(&mut self, ctx: &egui::Context, p: &Path) {
         match Doc::open(p, self.cfg.clone(), ctx) {
             Ok(d) => {
-                self.doc = Some(d);
-                self.selected = None;
-                self.press = None;
-                self.view.fit = true;
-                self.issues = None;
-                self.problems.reset_for_new_doc();
-                self.ebm = None;
-                self.ebm_rx = None;
-                self.last_saved = None;
-                self.mini.fit = true;
-                self.cam.init = false;
-                self.reset_models();
+                self.adopt_doc(d);
                 self.recent.retain(|r| r != p);
                 self.recent.insert(0, p.to_path_buf());
                 self.recent.truncate(10);
@@ -352,7 +359,7 @@ impl App {
     }
 
     /// Asks before discarding unsaved changes (skipped in test mode).
-    fn confirm_discard(&self) -> bool {
+    pub fn confirm_discard(&self) -> bool {
         if !self.modified() || self.test_mode || self.selftest.is_some() {
             return true;
         }
@@ -384,6 +391,8 @@ impl App {
     pub fn save_to(&mut self, out: &Path) -> Result<String, String> {
         let Some(doc) = self.doc.as_mut() else { return Err("no map open".into()) };
         let o = doc.tool("map_save", json!({"out_path": out.to_string_lossy()}))?;
+        doc.unsaved = false;
+        doc.modified = !doc.ed().diff().is_empty();
         self.last_saved = Some(out.to_path_buf());
         Ok(o.into_iter().filter_map(|x| if let Out::Text(t) = x { Some(t) } else { None }).collect::<Vec<_>>().join("\n"))
     }
@@ -506,6 +515,12 @@ impl App {
             } else {
                 let _ = reply.send(Self::err_json("shutdown is only available in --test-mode"));
             }
+            return;
+        }
+        if tool == "map_new" {
+            let r = self.ai_new_map(ctx, &args);
+            self.log_ai(&tool, &log_args, r.is_ok(), r.as_ref().map(|s| s.as_str()).unwrap_or_else(|e| e.as_str()));
+            let _ = reply.send(result_json(r.and_then(text_ok)));
             return;
         }
         if cabal_map_tools::modeldb::is_model_tool(&tool) {
@@ -778,6 +793,10 @@ impl App {
     fn menu(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         egui::MenuBar::new().ui(ui, |ui| {
             ui.menu_button("File", |ui| {
+                if ui.button("New map...").clicked() {
+                    ui.close();
+                    self.new_map_dialog_open();
+                }
                 if ui.button("Open...  (Ctrl+O)").clicked() {
                     ui.close();
                     self.action_open(ctx);
@@ -1435,6 +1454,7 @@ impl eframe::App for App {
         }
         self.export_ui(&ctx);
         self.bake_ui(&ctx);
+        self.new_map_ui(&ctx);
         self.settings_ui(&ctx);
         self.problems_save_dialog(&ctx);
         self.autofill_ui(&ctx);

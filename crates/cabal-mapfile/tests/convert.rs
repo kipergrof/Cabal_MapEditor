@@ -92,6 +92,12 @@ fn closed_loop_sections_identical() {
     for n in worlds {
         let (mcl, conv) = convert(c, n);
         closed_loop(n, &mcl, &conv);
+        // the generated terrain meshes equal the shipped ones up to vertex/face order
+        let fwd = map_to_mcl_sections(&conv.map, &ForwardAux { heights2: Some(&mcl.height), ms: Some(&conv.ms), msr: Some(&conv.msr), m: Some(&conv.m) }).unwrap();
+        let gen = cabal_mapfile::forward::terrain_blocks(&fwd, (mcl.index_x, mcl.index_z));
+        let same = mcl.blocks.iter().zip(&gen).filter(|(a, b)| cabal_map::terrain_mesh::compare_blocks(a, b).semantic()).count();
+        eprintln!("world {n}: {same}/64 generated blocks equal the shipped meshes");
+        assert_eq!(same, 64, "w{n}");
     }
 }
 
@@ -163,7 +169,7 @@ fn open_check_detects_broken_maps() {
 }
 
 fn convert_and_open_clean(label: &str, n: u32, mcl: &cabal_map::Mcl, conv: &Conversion, data: &Path) {
-    let tmp = std::env::temp_dir().join(format!("cabal_mapfile_conv_tex_{}_{n}", std::process::id()));
+    let tmp = std::env::temp_dir().join(format!("cabal_mapfile_conv_tex_{}_{label}_{n}", std::process::id()));
     let mut paths = DataPaths::from_data(data);
     std::fs::create_dir_all(&tmp).unwrap();
     // new textures must be loadable files with the w<NN>_ prefix

@@ -9,6 +9,7 @@ mod canvas;
 mod control;
 mod doc;
 mod export;
+mod new_map_ui;
 mod selftest;
 mod server_ui;
 mod settings_ui;

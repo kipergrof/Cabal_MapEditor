@@ -52,6 +52,48 @@ impl Tmap {
         Ok(Tmap { data, off })
     }
 
+    /// A walk map built from nothing: tile headers and neighbour lists are fixed functions of the tile index (verified
+    /// byte for byte against shipped files), cell dwords follow `attr` (`[cx*256+cz]`) with the same rule as `sync_from_attr`.
+    pub fn new_empty(attr: &[u32]) -> Tmap {
+        let mut d = vec![0u8; SIZE];
+        d[0..4].copy_from_slice(&1i32.to_le_bytes());
+        d[4..8].copy_from_slice(&256i32.to_le_bytes());
+        for i in 0..256usize {
+            let (tx, ty) = ((i % 16) as i32, (i / 16) as i32);
+            let b = 8 + i * REC;
+            for (k, v) in [0, i as i32, tx, ty, 0, 1].into_iter().enumerate() {
+                d[b + 4 * k..b + 4 * k + 4].copy_from_slice(&v.to_le_bytes());
+            }
+            // nine lists of tile ids: whole 3x3 neighbourhood, W, E, N, S edge columns/rows, then NW, NE, SW, SE corners
+            let sel: [fn(i32, i32) -> bool; 9] = [|_, _| true, |a, _| a == -1, |a, _| a == 1, |_, b| b == -1, |_, b| b == 1, |a, b| a == -1 || b == -1, |a, b| a == 1 || b == -1, |a, b| a == -1 || b == 1, |a, b| a == 1 || b == 1];
+            for (li, f) in sel.iter().enumerate() {
+                let mut ids = Vec::new();
+                for dy in -1..=1 {
+                    for dx in -1..=1 {
+                        let (x, y) = (tx + dx, ty + dy);
+                        if (0..16).contains(&x) && (0..16).contains(&y) && f(dx, dy) {
+                            ids.push(y * 16 + x);
+                        }
+                    }
+                }
+                let o = b + CTX + li * 648;
+                d[o..o + 4].copy_from_slice(&(ids.len() as i32).to_le_bytes());
+                for (k, id) in ids.iter().enumerate() {
+                    d[o + 4 + 4 * k..o + 8 + 4 * k].copy_from_slice(&id.to_le_bytes());
+                }
+                d[o + 644..o + 648].copy_from_slice(&(ids.len() as i32).to_le_bytes());
+            }
+        }
+        let mut t = Tmap::from_bytes(d).expect("synthesised tmap is well formed");
+        for cx in 0..256 {
+            for cz in 0..256 {
+                let a = attr[cx * 256 + cz] & 0xFF;
+                t.set_dword(cx, cz, a << 24 | low_byte(a));
+            }
+        }
+        t
+    }
+
     pub fn save(&self, path: impl AsRef<Path>) -> Result<()> {
         let p = path.as_ref();
         std::fs::write(p, &self.data).map_err(|e| Error::new(format!("{}: {}", p.display(), e)))
