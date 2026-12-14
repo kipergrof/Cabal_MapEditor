@@ -707,12 +707,15 @@ impl App {
         };
         let r3d = self.r3d.as_mut().unwrap();
         r3d.settings = self.rsettings.clone();
+        r3d.water.enabled = self.layers.water;
         r3d.sync(doc.ver, m, &doc.stuff_names);
         let hover = pick.filter(|_| t == Tool::Select);
         let eye = self.cam.eye();
         let tex = r3d.render(rs, &Frame { size_px, globals: g, lines: &lines, top_lines: &top, frustum: frustum(&rows), eye, fwd: self.cam.fwd(), selected: self.selected, hover });
         if r3d.busy {
             ui.ctx().request_repaint();
+        } else if r3d.water.animating() {
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
         }
         if let Some(id) = tex {
             painter.image(id, rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);

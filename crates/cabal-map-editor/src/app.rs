@@ -73,6 +73,7 @@ pub struct Layers {
     pub entities: bool,
     pub npcs: bool,
     pub warps: bool,
+    pub water: bool,
 }
 
 pub struct View2D {
@@ -226,7 +227,7 @@ impl App {
             view: View2D { scale: 3.0, origin: vec2(0.0, 0.0), rect: egui::Rect::NOTHING, fit: true, focus: None },
             tab: Tab::Map3D,
             right: RightTab::Entities,
-            layers: Layers { ground: GroundMode::Textured, colour: true, ground2d: false, shade: false, blocked: true, grid: false, blocks: true, entities: true, npcs: true, warps: true },
+            layers: Layers { ground: GroundMode::Textured, colour: true, ground2d: false, shade: false, blocked: true, grid: false, blocks: true, entities: true, npcs: true, warps: true, water: true },
             selected: None,
             hover: None,
             press: None,
@@ -913,7 +914,12 @@ impl App {
             ui.checkbox(&mut l.entities, "Entity footprints");
             ui.checkbox(&mut l.npcs, "NPC markers");
             ui.checkbox(&mut l.warps, "Warp rects");
+            ui.checkbox(&mut l.water, "Water");
             ui.separator();
+            if let Some(d) = self.doc.as_mut() {
+                crate::water_ui::panel(ui, d);
+                ui.separator();
+            }
             ui.heading("3D models");
             let rs = &mut self.rsettings;
             ui.checkbox(&mut rs.models, "Load .ebm / .ebs models (off = boxes)");

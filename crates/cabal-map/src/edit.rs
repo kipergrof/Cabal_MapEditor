@@ -222,6 +222,10 @@ impl Editor {
         }
     }
 
+    pub(crate) fn begin_pub(&mut self) {
+        self.begin();
+    }
+
     fn begin(&mut self) {
         if self.in_stroke {
             return;
@@ -1062,6 +1066,9 @@ pub fn diff(a: &Mcl, b: &Mcl) -> DiffSummary {
     }
     if a.mobs != b.mobs {
         o.push("mobs");
+    }
+    if a.water != b.water {
+        o.push("water");
     }
     d.other_changed = o;
     d

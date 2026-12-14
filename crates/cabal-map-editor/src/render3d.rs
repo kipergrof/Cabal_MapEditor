@@ -391,6 +391,7 @@ pub struct Renderer3D {
     pub adapter_info: String,
     /// True while models are still loading (the app keeps repainting).
     pub busy: bool,
+    pub water: crate::water_gpu::WaterGpu,
 }
 
 fn make_texture(device: &wgpu::Device, queue: &wgpu::Queue, w: u32, h: u32, rgba: &[u8]) -> wgpu::Texture {
@@ -432,6 +433,7 @@ impl Renderer3D {
     pub fn new(rs: &RenderState, data_dir: Option<PathBuf>) -> Renderer3D {
         let device = rs.device.clone();
         let queue = rs.queue.clone();
+        let water_device = device.clone();
         let info = rs.adapter.get_info();
         let adapter_info = format!("{} ({:?}, {:?})", info.name, info.backend, info.device_type);
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("map3d"), source: wgpu::ShaderSource::Wgsl(SHADER.into()) });
@@ -594,6 +596,7 @@ impl Renderer3D {
             last_ver: u64::MAX,
             attr_hash: 0,
             ent_hash: u64::MAX,
+            water: crate::water_gpu::WaterGpu::new(&water_device, COLOR_FMT, DEPTH_FMT),
             heights_dirty: false,
             stats: Stats::default(),
             adapter_info,
@@ -837,6 +840,7 @@ impl Renderer3D {
             self.ground_blocks = (0..BLOCKS).map(|j| ground::block_ground(m, j)).collect();
             self.ground_diag = GroundDiag::of(&self.ground_blocks);
         }
+        self.water.sync(&self.device, m);
         if self.blocks.is_empty() {
             for j in 0..BLOCKS {
                 let (v, lo, hi) = Self::block_verts(m, j, &self.ground_blocks[j], &self.ground_layer_of);
@@ -1163,6 +1167,7 @@ impl Renderer3D {
         self.ensure_target(rs, size);
         self.prepare(f);
         self.queue.write_buffer(&self.globals_buf, 0, bytemuck::bytes_of(&f.globals));
+        self.water.prepare(&self.queue, f.globals.view_proj, f.globals.eye);
         let mk_lines = |l: &[LineVert]| (!l.is_empty()).then(|| self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: bytemuck::cast_slice(l), usage: wgpu::BufferUsages::VERTEX }));
         let lines = mk_lines(f.lines);
         let top_lines = mk_lines(f.top_lines);
@@ -1237,6 +1242,12 @@ impl Renderer3D {
                         calls += 1;
                     }
                 }
+            }
+            // translucent water after everything opaque / blended; group 0 must be rebound for the line pipelines
+            if self.water.present() {
+                self.water.draw(&mut pass);
+                pass.set_bind_group(0, &self.bind0, &[]);
+                calls += 1;
             }
             for (buf, n, pipe) in [(&lines, f.lines.len(), &self.line_pipe), (&top_lines, f.top_lines.len(), &self.top_line_pipe)] {
                 if let Some(b) = buf {

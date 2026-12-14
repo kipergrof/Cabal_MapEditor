@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Water: sea tiles are drawn in the 3D view as a translucent animated surface at the map's reflect level (Layers > Water), tinted in the 2D view, CLI `render --overlay water` and MCP `map_view`. Water level / colour / operation / bump / speed are editable with undo (panel, `map_set_water`); `map_info` reports the water.
+
 ## 0.2.0
 
 3D ground and MCP additions.

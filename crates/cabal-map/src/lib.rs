@@ -8,6 +8,7 @@ pub mod render;
 pub mod testdata;
 pub mod tmap;
 pub mod validate;
+pub mod water;
 
 pub use edit::{Editor, Rect, Report};
 pub use mcl::Mcl;

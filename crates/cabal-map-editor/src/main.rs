@@ -12,6 +12,8 @@ mod view3d;
 mod models;
 mod render3d;
 mod xform;
+mod water_gpu;
+mod water_ui;
 
 use eframe::egui;
 use std::path::PathBuf;

@@ -399,6 +399,17 @@ impl Sessions {
                 let r = sess.ed.set_attr_bit(rect, mask, a.bool("blocked", true)).map_err(e2s)?;
                 rep(sess, r)
             }
+            "map_set_water" => {
+                let argb = match a.0.get("color") {
+                    None | Some(Value::Null) => None,
+                    Some(Value::Number(n)) => Some(n.as_u64().ok_or("color must be a non-negative integer or \"#AARRGGBB\"")? as u32),
+                    Some(Value::String(t)) => Some(u32::from_str_radix(t.trim_start_matches('#').trim_start_matches("0x"), 16).map_err(|_| "color must be hex AARRGGBB")?),
+                    _ => return Err("color must be a number or \"#AARRGGBB\"".into()),
+                };
+                let op = a.u("operation")?.map(|v| v as u32);
+                let r = sess.ed.set_water(a.f("level")?, argb, op, a.f("bump")?, a.f("speed")?).map_err(e2s)?;
+                rep(sess, r)
+            }
             "map_set_height" => {
                 let rect = a.rect()?;
                 let op = match (a.f("value")?, a.f("delta")?) {
@@ -622,8 +633,8 @@ fn info_text(s: &Session) -> String {
     }
     let blocked = m.attr.iter().filter(|a| *a & 1 != 0).count();
     format!(
-        "{}: version 0x{:x}, map index ({},{}), 256x256 cells (25600 units), 64 blocks (block = bx*8+bz, 32x32 cells)\nentities {}, models {}, npcs {}, warps {}, textures {}, stepables {}\nheight {:.1}..{:.1}, blocked cells {} of 65536, fog colour 0x{:08x}\nundo {} / redo {}; {}",
-        s.source.display(), h.version, m.index_x, m.index_z, m.entities.len(), m.stuffs.len(), m.npcs.len(), m.warps.len(), m.textures.len(), m.stepables.len(), lo, hi, blocked, h.fog_color, u, r,
+        "{}: version 0x{:x}, map index ({},{}), 256x256 cells (25600 units), 64 blocks (block = bx*8+bz, 32x32 cells)\nentities {}, models {}, npcs {}, warps {}, textures {}, stepables {}\nwater: {}\nheight {:.1}..{:.1}, blocked cells {} of 65536, fog colour 0x{:08x}\nundo {} / redo {}; {}",
+        s.source.display(), h.version, m.index_x, m.index_z, m.entities.len(), m.stuffs.len(), m.npcs.len(), m.warps.len(), m.textures.len(), m.stepables.len(), cabal_map::water::Water::of(m).summary(), lo, hi, blocked, h.fog_color, u, r,
         if d.is_empty() { "unmodified".to_string() } else { "modified".to_string() }
     )
 }
@@ -816,8 +827,8 @@ pub fn tool_defs(attached: bool) -> Vec<Value> {
         tool("map_info", "Header and counts of the open map: entities, models, NPCs, warps, textures, height range, blocked cells, undo depth.", json!({}), &[], true),
         tool(
             "map_view",
-            "Render a top-down PNG of an area so you can see it. Overlays: blocked (red), grid (cell/8/32 lines with coordinates), entities (dots + ids), npcs, warps. kind=heightmap or attr gives those exports instead. The rect is inclusive (cells 0..255); an end coordinate of 256 is accepted and read as 255.",
-            json!({"rect": rect, "block": {"type": "integer", "minimum": 0, "maximum": 63, "description": "32x32-cell block bx*8+bz instead of rect; omit both for the whole map"}, "overlays": {"type": "string", "description": "comma list: blocked,grid,entities,npcs,warps (default blocked)"}, "size": {"type": "integer", "minimum": 16, "maximum": 1280, "description": "longest side in px (default 640)"}, "ground": {"type": "boolean", "description": "compose the real ground (tile textures + colour map, kind=view only; default false = colour map only)"}, "kind": {"type": "string", "enum": ["view", "heightmap", "attr"]}}),
+            "Render a top-down PNG of an area so you can see it. Overlays: blocked (red), grid (cell/8/32 lines with coordinates), entities (dots + ids), npcs, warps, water (tint of the cells below the sea surface). kind=heightmap or attr gives those exports instead. The rect is inclusive (cells 0..255); an end coordinate of 256 is accepted and read as 255.",
+            json!({"rect": rect, "block": {"type": "integer", "minimum": 0, "maximum": 63, "description": "32x32-cell block bx*8+bz instead of rect; omit both for the whole map"}, "overlays": {"type": "string", "description": "comma list: blocked,grid,entities,npcs,warps,water (default blocked)"}, "size": {"type": "integer", "minimum": 16, "maximum": 1280, "description": "longest side in px (default 640)"}, "ground": {"type": "boolean", "description": "compose the real ground (tile textures + colour map, kind=view only; default false = colour map only)"}, "kind": {"type": "string", "enum": ["view", "heightmap", "attr"]}}),
             &[],
             true,
         ),
@@ -835,6 +846,7 @@ pub fn tool_defs(attached: bool) -> Vec<Value> {
         tool("map_paint_image", "Blend an RGBA image into the colour map: 8 px per cell, rgba = base64 of (w*8)x(h*8) pixels, row = Z, column = X; alpha is the per-pixel opacity (scaled by 'opacity').", json!({"rect": rect, "rgba": {"type": "string", "description": "base64 RGBA bytes"}, "opacity": {"type": "number", "minimum": 0, "maximum": 1}}), &["rect", "rgba"], true),
         tool("map_delete_entity", "Delete an entity (higher ids shift down).", json!({"id": id}), &["id"], true),
         tool("map_set_blocked", "Block or unblock cells (attribute bit 0x01; other bits via 'bit': 2 no-battle, 4 town, 8 low attack, 16 high attack; 'bit' is a mask, so 3 sets blocked + no-battle, and all_bits covers all five). The server tmap needs map_save with tmap_base.", json!({"rect": rect, "block": {"type": "integer"}, "blocked": {"type": "boolean", "description": "default true"}, "bit": {"type": "integer", "description": "bit mask, default 1; several bits at once are allowed (e.g. 3 = blocked + no-battle)"}, "all_bits": {"type": "boolean", "description": "act on all five defined attribute bits (mask 0x1F) instead of 'bit'; with blocked=false this clears every flag of the cells"}}), &[], true),
+        tool("map_set_water", "Edit the water: 'level' = header ReflectLevel (world Y of the sea plane, tiles follow), 'color' = \"#AARRGGBB\" or integer, 'operation', 'bump', 'speed'. Water tiles themselves are .ewt entities (map_list_entities name=sea).", json!({"level": {"type": "number"}, "color": {"description": "\"#AARRGGBB\" or integer"}, "operation": {"type": "integer"}, "bump": {"type": "number"}, "speed": {"type": "number"}}), &[], true),
         tool("map_set_height", "Set ('value') or raise ('delta') terrain height on the vertices of the rect (cells x0..x1+1); terrain mesh vertices follow.", json!({"rect": rect, "block": {"type": "integer"}, "value": {"type": "number"}, "delta": {"type": "number"}}), &[], true),
         tool("map_flatten", "Flatten terrain in a rect to a height or to its average.", json!({"rect": rect, "block": {"type": "integer"}, "target": {"description": "number or \"average\" (default)"}}), &[], true),
         tool("map_smooth", "Box-blur terrain heights in a rect (radius 1..16 vertices).", json!({"rect": rect, "block": {"type": "integer"}, "radius": {"type": "integer", "minimum": 1, "maximum": 16}}), &[], true),

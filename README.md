@@ -16,7 +16,7 @@ A 3D map editor for CABAL Online. It opens the game's `.mcl` map files, shows th
 
 ### Not supported
 
-- Animation and skinning (models are drawn in bind pose), water, particles/effects, glass, flocks, lightmap stage, fog and shadows. Such objects are hidden or drawn as plain boxes (a layer toggle).
+- Animation and skinning (models are drawn in bind pose), water reflection/bump/texture (water is a flat translucent tinted surface, see below), particles/effects, glass, flocks, lightmap stage, fog and shadows. Such objects are hidden or drawn as plain boxes (a layer toggle).
 - Lightmap baking (colour maps are edited directly).
 - Importing `.map` files (export only).
 - Anything that is not Windows x64 has not been built or tested.
@@ -73,6 +73,10 @@ Ctrl+Z / Ctrl+Y undo/redo (16 steps), Ctrl+O open, Ctrl+S Save As, G grid, F foc
 
 Korean names need a Windows system CJK font (Malgun Gothic, Gulim, ...); none is bundled.
 
+### Water
+
+Sea tiles (`.ewt` objects) are drawn as one translucent surface at the map's `ReflectLevel`, tinted with the map's water colour and gently animated (Layers > Water, default on; the 2D map tints the cells below the surface). The left panel edits level, colour, operation, bump and speed with undo; MCP: `map_set_water`, water line in `map_info`, `overlays: "water"` in `map_view`, `cabal-map render --overlay water`. Format details: `docs/mcl-format.md`.
+
 ## Saving and exporting
 
 - **Save As...** writes a new `.mcl`.
@@ -114,7 +118,7 @@ All tools take an optional `map` (session id from `map_open`, default: the last 
 |---|---|
 | `map_open` | Open a `.mcl` in memory (never modified); returns a session id |
 | `map_info` | Header, counts, height range, blocked cells, undo depth |
-| `map_view` | Top-down PNG of a rect/block: `overlays` (blocked, grid, entities, npcs, warps), `kind` (view, heightmap, attr), `ground: true` for the composed ground look (default: colour map only); a rect end of 256 is read as 255. Attached: `screenshot: true` returns the real 3D viewport |
+| `map_view` | Top-down PNG of a rect/block: `overlays` (blocked, grid, entities, npcs, warps, water), `kind` (view, heightmap, attr), `ground: true` for the composed ground look (default: colour map only); a rect end of 256 is read as 255. Attached: `screenshot: true` returns the real 3D viewport |
 | `map_get_cells` | Text grid of walkable/blocked cells (max 4096 cells) with a height summary |
 | `map_list_entities`, `map_list_npcs`, `map_list_warps`, `map_list_models`, `map_list_textures` | Listings (model names are relative to `Data\Object`) |
 | `map_add_entity` | Place a model; a model that is not in the table yet gets an entry from its `.EBM` header, stored exactly as given |
@@ -124,6 +128,7 @@ All tools take an optional `map` (session id from `map_open`, default: the last 
 | `map_prune_models` | Drop model table entries nothing uses (references renumbered) |
 | `map_set_blocked` | Set/clear attribute bits on a rect: `bit` is a mask (several bits per call), `all_bits` covers all five defined bits |
 | `map_set_height`, `map_flatten`, `map_smooth` | Terrain height edits (mesh vertices follow) |
+| `map_set_water` | Water: `level` (ReflectLevel), `color` (`#AARRGGBB`), `operation`, `bump`, `speed` |
 | `map_set_grid` | Bulk write of heights and/or full attribute dwords for a rect |
 | `map_set_face_texture` | Per-face terrain texture (base / detail / both layer) |
 | `map_paint_colormap`, `map_copy_colormap` | Colour map painting and copying (8 px per cell) |

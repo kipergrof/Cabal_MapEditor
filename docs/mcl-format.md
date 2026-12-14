@@ -41,6 +41,16 @@ What the 3D viewport and `cabal-map render --ground` draw (`crates/cabal-map/src
 - Colour map combine: `result = clamp(tile + (colourmap - 0.5))`, i.e. D3DTOP_ADDSIGNED (0x80 is neutral). Plain modulate (`tile * colourmap`) would make every map dark: colour maps average 0.28-0.44 luminance and at most 6 % of the cells exceed 0.75, while a sand map with a 0.51 mean tile and a 0.39 mean colour map gives 0.41 (add-signed) vs 0.20 (modulate). Modulate-by-two gives about the same averages as add-signed, so the data alone cannot rule it out.
 - Cells whose faces use a NULL / non-DXT1 texture, or whose mesh does not map onto the cell grid, fall back to the colour map alone. In the 2011-era client 49 blocks (world 19) do; in an EP39 client 177 blocks (worlds 19, 66, 67) do.
 
+## Water
+
+Water is not a mesh in the `.mcl`. It is made of three things:
+
+- **Tiles (certain):** stuff-table entries with the extension `.ewt` (the files on disk are 1-byte placeholders; the size comes from the stuff bounds, always `[0,-55,0]..[1600,-45,1600]`). Every entity that references one is a 1600 x 1600 tile (times its scale) whose origin corner is the entity position; entity Y is 0. Maps place 6 to ~290 tiles, some partly outside the 256x256-cell area, a few with scales around 0.7-1.4; tiles may overlap. `cabal_map::water::Water::of` turns them into world rectangles (rotation applied to the footprint).
+- **Level (high confidence, not provable without the client):** header `ReflectLevel` is the world Y of the water plane (the original editor forces water stuff to `BaseY = ReflectLevel, PosY = 0`). On the shipped maps the tiles cover terrain that lies mostly below that level, and the drawn shore line follows the shore visible in the baked colour maps.
+- **Parameters (layout certain, meaning partly unknown):** the last 16 bytes: `u32 operation` (0 on maps without water, 4 or 8 on sea maps; looks like a D3DTEXTUREOP), `u32 colour` (`0xAARRGGBB` tint; many values are near white, so it is probably modulated with a water texture that is not part of the data), `f32 bump scale`, `f32 speed`. The editor uses the colour as a tint, the speed for the surface animation, and keeps operation and bump as stored.
+
+`.gls` (glass) stuff shares the reflect plane but is not treated as water. A map without `.ewt` entities has no water even when the parameters are set.
+
 ## Versions
 
 0x3ED base. 0x3EE: +u32 after MapStyle. 0x3EF: additionally +1 byte per entity record.

@@ -18,16 +18,17 @@ pub struct ViewOptions {
     /// Compose the real ground (tile textures + colour map) instead of the bare colour map.
     pub ground: bool,
     pub combine: Combine,
+    pub water: bool,
 }
 
 impl Default for ViewOptions {
     fn default() -> Self {
-        ViewOptions { size: 768, blocked: false, grid: false, entities: false, npcs: false, warps: false, ground: false, combine: Combine::AddSigned }
+        ViewOptions { size: 768, blocked: false, grid: false, entities: false, npcs: false, warps: false, water: false, ground: false, combine: Combine::AddSigned }
     }
 }
 
 impl ViewOptions {
-    /// Parses a comma list of `blocked,grid,entities,npcs,warps`.
+    /// Parses a comma list of `blocked,grid,entities,npcs,warps,water`.
     pub fn with_overlays(mut self, list: &str) -> Result<Self> {
         for o in list.split(',').map(|s| s.trim()).filter(|s| !s.is_empty()) {
             match o {
@@ -36,7 +37,8 @@ impl ViewOptions {
                 "entities" => self.entities = true,
                 "npcs" => self.npcs = true,
                 "warps" => self.warps = true,
-                _ => return Err(Error::new(format!("unknown overlay '{}' (blocked, grid, entities, npcs, warps)", o))),
+                "water" => self.water = true,
+                _ => return Err(Error::new(format!("unknown overlay '{}' (blocked, grid, entities, npcs, warps, water)", o))),
             }
         }
         Ok(self)
@@ -183,6 +185,9 @@ pub fn render_view(mcl: &Mcl, rect: Rect, o: &ViewOptions) -> Result<View> {
             }
         }
     }
+    if o.water {
+        water_overlay(mcl, rect, ppc, &mut cv);
+    }
     let label_step;
     if o.grid {
         let minor = if ppc >= 16.0 { 1 } else if ppc >= 3.0 { 8 } else { 32 };
@@ -257,6 +262,27 @@ pub fn render_view(mcl: &Mcl, rect: Rect, o: &ViewOptions) -> Result<View> {
         }
     }
     Ok(View { png: cv.png()?, width: w, height: h, px_per_cell: ppc, legend })
+}
+
+/// Tints the cells that lie below a water tile's plane (what the 3D view shows under water).
+fn water_overlay(mcl: &Mcl, rect: Rect, ppc: f32, cv: &mut Canvas) {
+    let w = crate::water::Water::of(mcl);
+    // fixed blue so the tint reads against the colour map whatever the sea colour is
+    let col = [30, 110, 220];
+    for t in &w.tiles {
+        let (cx0, cx1) = (((t.x0 / CELL).floor() as i32).max(rect.x0), (((t.x1 / CELL).ceil() as i32) - 1).min(rect.x1));
+        let (cz0, cz1) = (((t.z0 / CELL).floor() as i32).max(rect.z0), (((t.z1 / CELL).ceil() as i32) - 1).min(rect.z1));
+        for cx in cx0..=cx1 {
+            for cz in cz0..=cz1 {
+                let (x, z) = (cx as usize, cz as usize);
+                let h = (mcl.hget(x, z) + mcl.hget((x + 1).min(256), z) + mcl.hget(x, (z + 1).min(256)) + mcl.hget((x + 1).min(256), (z + 1).min(256))) / 4.0;
+                if h < t.y {
+                    let px = |c: i32, c0: i32| ((c - c0) as f32 * ppc).round() as i32;
+                    cv.fill(px(cx, rect.x0), px(cz, rect.z0), px(cx + 1, rect.x0) - 1, px(cz + 1, rect.z0) - 1, col, 0.55);
+                }
+            }
+        }
+    }
 }
 
 /// Grayscale height map of the vertices of `rect` (white = highest). Returns (png, min, max).

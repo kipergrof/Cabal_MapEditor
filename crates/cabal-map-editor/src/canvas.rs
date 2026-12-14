@@ -160,6 +160,11 @@ impl App {
                 painter.image(t.id(), map_rect, full_uv, Color32::WHITE);
             }
         }
+        if self.layers.water {
+            if let Some(t) = crate::water_ui::overlay(painter.ctx(), &doc.id, doc.ver, doc.mcl()) {
+                painter.image(t.id(), map_rect, full_uv, Color32::WHITE);
+            }
+        }
         painter.rect_stroke(map_rect, 0.0, Stroke::new(1.0, Color32::from_gray(160)), StrokeKind::Outside);
         let (x0, z0, x1, z1) = self.visible_cells(rect);
         if self.layers.grid && s >= 6.0 {
