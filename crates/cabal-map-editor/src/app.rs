@@ -151,6 +151,7 @@ pub struct App {
     pub close_ok: bool,
     pub export: crate::export::ExportState,
     pub new_map: crate::new_map_ui::NewMapState,
+    pub minimap: crate::minimap_ui::MinimapState,
     pub settings: Settings,
     pub settings_dlg: Option<crate::settings_ui::Draft>,
     pub problems: crate::problems::ProblemsState,
@@ -272,6 +273,7 @@ impl App {
             close_ok: false,
             export: crate::export::ExportState::default(),
             new_map: Default::default(),
+            minimap: Default::default(),
             settings,
             settings_dlg: None,
             problems: Default::default(),
@@ -827,6 +829,10 @@ impl App {
                 if ui.add_enabled(has && self.export.running.is_none(), egui::Button::new("Export .map (original editor source)...")).clicked() {
                     ui.close();
                     self.export_dialog_open();
+                }
+                if ui.add_enabled(has, egui::Button::new("Export minimap...")).on_hover_text("renders the map top-down into the client's UI\\Map\\<world>_Max.dds").clicked() {
+                    ui.close();
+                    self.minimap_dialog_open();
                 }
                 if self.cfg.serpent_data_dir.is_some() && ui.add_enabled(has && self.export.running.is_none(), egui::Button::new("Export to Serpent workspace")).on_hover_text("writes Map\\world_NN.* and new textures to MapTexture in the configured original-editor Data folder").clicked() {
                     ui.close();
@@ -1460,6 +1466,7 @@ impl eframe::App for App {
         self.export_ui(&ctx);
         self.bake_ui(&ctx);
         self.new_map_ui(&ctx);
+        self.minimap_ui(&ctx);
         self.settings_ui(&ctx);
         self.problems_save_dialog(&ctx);
         self.autofill_ui(&ctx);

@@ -2,6 +2,7 @@
 mod bake;
 mod autofill;
 mod mcp;
+mod minimap;
 mod spawns;
 
 use cabal_map::edit::Rect;
@@ -22,6 +23,9 @@ const USAGE: &str = "cabal-map <command>
   validate <mcl> [--tmap <file>] [--json] [--no-models]   (model files are checked when the Data folder is known)
   render <mcl> [--rect x0,z0,x1,z1 | --block N] [--overlay blocked,grid,entities,npcs,warps,spawns,server_npcs,server_warps] [--world N] [--ground] [--size N] [--kind view|heightmap|attr] -o out.png
   spawns --world N [--map <mcl>] [--species S] [--rect x0,z0,x1,z1] [--limit N]   monster spawn table of a world (server data)
+  minimap <mcl> [--out <dir>] [--world N] [--preset match-originals|plain] [--format dxt3|dxt1|argb] [--size N] [--no-objects] [--no-water] [--no-mips] [--height-shade F] [--overwrite]   write UI/Map/<N>_Max.dds + preview
+  minimap <mcl> --compare <original.dds> [--search] [--side-by-side out.png]   correlation with an original
+  minimap --survey <Data dir> [--worlds 1,2] [--search] [--fit-tone]   compare every original minimap of a client with a render
   export-tmap <mcl> --base <tmap> -o <out>
   to-map <mcl> [--out <dir>] [--data <original-editor Data dir>] [--textures <dir>] [--samples <dir>] [--keep-shop] [--overwrite] [--world N]
   autofill <mcl> [--rect|--block|--entities] [--mode add|replace] [--band lo,hi] [--min-cover F] [-o out.mcl] [--compare] [--sweep] [--render prefix]   (cabal-map autofill --help)
@@ -107,6 +111,8 @@ fn main() -> ExitCode {
         "validate" => cmd_validate(rest),
         "render" => cmd_render(rest),
         "spawns" => spawns::run(rest),
+        "minimap" if rest.iter().any(|a| a == "--survey") => minimap::survey(rest),
+        "minimap" => minimap::run(rest),
         "export-tmap" => cmd_export_tmap(rest),
         "to-map" => cmd_to_map(rest),
         "bake" if rest.iter().any(|a| a == "--help") => {

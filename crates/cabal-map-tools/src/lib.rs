@@ -18,6 +18,7 @@ pub mod environment;
 pub mod export;
 pub mod problems;
 pub mod group_tools;
+pub mod minimap;
 pub mod server;
 pub mod modeldb;
 pub mod new_map;
@@ -121,7 +122,7 @@ pub fn json_to_result(v: &Value) -> ToolResult {
 
 /// Tools that change the document (the GUI refuses them while "Allow AI edits" is off).
 pub fn is_edit_tool(name: &str) -> bool {
-    if server::READ_ONLY.contains(&name) || environment::READ_ONLY.contains(&name) {
+    if server::READ_ONLY.contains(&name) || environment::READ_ONLY.contains(&name) || minimap::READ_ONLY.contains(&name) {
         return false;
     }
     !matches!(
@@ -314,6 +315,9 @@ impl Sessions {
         }
         if environment::OWNS.contains(&name) {
             return environment::call(self, name, args);
+        }
+        if minimap::OWNS.contains(&name) {
+            return minimap::call(self, name, &a);
         }
         if name == "map_view" {
             server::preload_overlays(self, &a);
@@ -967,6 +971,7 @@ pub fn tool_defs(attached: bool) -> Vec<Value> {
     v.extend(modeldb::tool_defs());
     v.extend(group_tools::tool_defs());
     v.extend(environment::tool_defs());
+    v.extend(minimap::tool_defs());
     if attached {
         for t in v.iter_mut() {
             if t["name"] == "map_view" {

@@ -123,6 +123,7 @@ Limits: the original maps contain slope shading and terrain shadows but no objec
 
 - **Save As...** writes a new `.mcl`.
 - **Export server tmap...** reads a base `worldN-tmap.bin` that you choose (read only) and writes a copy whose blocked flags match the edited map.
+- **Export minimap...** renders the open map top-down (ground, water, placed models) and writes the client's world map `<output>\UI\Map\<world>_Max.dds` (512x512 DXT3 with mips, transparent margin, north up) plus a PNG preview; presets "match originals" (calibrated on the client's own images) and "plain", optional formats (DXT1, ARGB), sizes and a live preview. See "Minimap" below.
 - **Export .map (original editor source)...** converts the current document (including unsaved edits) to `world_NN.map/.m/.ms/.msr` plus new textures (`w<NN>_*.bmp`) and a conversion report, then runs an offline check of the result. Without a texture library every texture is written out of the `.mcl`; with `map_texture_dir` / `map_samples_dir` configured, existing texture files and per-texture parameters are reused.
 
 ### `.map` export caveats
@@ -189,6 +190,15 @@ Scope: whole map, a cell rect, or the selected entity (the cells its geometry to
 MCP: `map_autofill_blocked` (`rect` / `block` / `entities`, `band`, `min_cover`, `fill_max`, `mode` add or replace, `dry_run`, `include`, `exclude`, `skip_blend`, `skip_additive`, `skip_alpha_test`). CLI: `cabal-map autofill <mcl> [--rect | --block | --entities] [--mode add|replace] [--band lo,hi] [--min-cover F] [--fill N] [-o out.mcl] [--render prefix]`; without `-o` it only previews. `--compare` and `--sweep` score the proposal against the blocked cells already in the map.
 
 **How well it agrees.** The blocked cells of the shipped maps are hand-made, so they are the reference. Judged on flat ground within two cells of any model geometry (terrain cliffs are blocked for other reasons), the defaults reach a mean precision of 0.83 and recall of 0.76 over 12 maps of two clients (precision 0.87 / recall 0.63 over all cells near any model; per map numbers and the parameter sweep in `docs/autofill.md`). Trees are the main source of false proposals (crowns are wider than the blocked area around the trunk) and designer margins around rocks and forests are missed: treat the result as a proposal, preview it, and use "Add only".
+## Minimap
+
+`File > Export minimap...`, `cabal-map minimap` and the MCP tool `map_export_minimap` write the world-map image the client shows for a world: `<out>\UI\Map\<N>_Max.dds` and `<N>_Max.preview.png`. `N` comes from `world_NN.mcl` (override in the dialog, `--world`, `world`). The render is a CPU rasteriser (no GPU needed, so the CLI and the headless MCP server produce the same image as the GUI): ground tiles with the baked colour map, water tint, and the placed models read from the Data folder (`data_dir`; without it only the ground is drawn). Files are written only below the output folder (default `<workspace>\minimap`); copy them to the client's `Data\UI\Map` yourself. Layout, formats and the measurements behind them: `docs/minimap-format.md`.
+
+    cabal-map minimap world_22.mcl --data-dir "D:\Games\Cabal\Data" --out D:\CabalMaps\out --preset match-originals
+    cabal-map minimap world_02.mcl --compare "D:\Games\Cabal\Data\UI\Map\2_Max.dds" --side-by-side cmp.png
+    cabal-map minimap --survey "D:\Games\Cabal\Data" [--worlds 1,2] [--search] [--fit-tone]
+
+Not drawn: effects (`.efx`, `.eps`), billboards, water animation and shadows; the original images of a few dungeon worlds are painted schematics that no render reproduces.
 
 ## Safety model
 
@@ -273,6 +283,8 @@ All tools take an optional `map` (session id from `map_open`, default: the last 
 | `map_save` | Write a new `.mcl`; with `tmap_base` also the synced server tmap: the blocked bit is synced over the whole 256x256 grid by default, `sync_rect` restricts it to the edited area and keeps the base elsewhere |
 | `map_export_map` | Export to the original editor's `.map` source |
 | `map_focus`, `map_select` | Attached only: move the user's view / get and set the selection (`entities` list, `entity`, `add`, `clear`; returns the selected ids) |
+| `map_export_minimap` | Render the map top-down and write `<out_dir>/UI/Map/<world>_Max.dds` (+ PNG preview); returns the paths and a small preview image. Options: `world`, `preset` (`match-originals`, `plain`), `format` (`dxt3`, `dxt1`, `argb`), `size`, `mips`, `objects`, `water`, `data_dir`, `overwrite` |
+| `map_focus`, `map_select` | Attached only: move the user's view / selection |
 | `spawns_list` | Server spawn rectangles of the map's world (species level/HP from `Mobs.scp`) plus blocked-cell / outside-map issues; needs `server_data_dir`, world from the map file name or `world` |
 | `spawn_add`, `spawn_update`, `spawn_delete` | Add, change or delete a server spawn (index from `spawns_list`); in memory until `server_save` |
 | `npcs_list`, `npc_move` | Server NPC rows with gate destinations (not the `.mcl` markers of `map_list_npcs`); move one to a cell |
@@ -289,6 +301,9 @@ The GUI's control endpoint is newline-delimited JSON on `127.0.0.1` only (defaul
     cabal-map validate <mcl> [--tmap <worldN-tmap.bin>] [--json] [--no-models]
     cabal-map render <mcl> [--rect x0,z0,x1,z1 | --block N] [--overlay blocked,grid,entities,npcs,warps,spawns,server_npcs,server_warps] [--world N] [--ground] [--size N] [--kind view|heightmap|attr] -o out.png
     cabal-map spawns --world N [--map <mcl>] [--species S] [--rect x0,z0,x1,z1] [--limit N]
+    cabal-map minimap <mcl> [--out <dir>] [--world N] [--preset match-originals|plain] [--format dxt3|dxt1|argb] [--size N] [--no-objects] [--no-water] [--no-mips] [--tune k=v,...] [--overwrite]
+    cabal-map minimap <mcl> --compare <original.dds> [--search] [--side-by-side out.png]
+    cabal-map minimap --survey <Data dir> [--worlds 1,2] [--search] [--fit-tone]
     cabal-map export-tmap <mcl> --base <tmap> -o <out>
     cabal-map to-map <mcl> [--out <dir>] [--data <original-editor Data dir>] [--keep-shop] [--overwrite]
     cabal-map bake <mcl> -o <out.mcl> [--before <old.mcl>] [--mode relight|full] [--scope changes|whole|rect|entities] [--dry-run] [--preview out.png] ...   (cabal-map bake --help)
@@ -323,6 +338,7 @@ Opens a real window, drives the tool code paths, the control endpoint, saving an
     scripts\test-with-data.ps1 -Data <client Data> [-Samples <original .map folder>] [-Textures <texture library>]
 
 Format notes: `docs/mcl-format.md`, `docs/ebm-format.md`, `docs/map-format.md`, `docs/server-data-format.md`, `docs/lightmap-bake.md`; auto-fill calibration: `docs/autofill.md`. The server-data tests that read real files need `CABAL_SERVER_DATA` (and `CABAL_DATA` for the map alignment check); without them they print `skipped` and pass. See `CONTRIBUTING.md` and `CHANGELOG.md`.
+Format notes: `docs/mcl-format.md`, `docs/minimap-format.md`, `docs/ebm-format.md`, `docs/map-format.md`, `docs/server-data-format.md`. The server-data tests that read real files need `CABAL_SERVER_DATA` (and `CABAL_DATA` for the map alignment check); without them they print `skipped` and pass. See `CONTRIBUTING.md` and `CHANGELOG.md`.
 
 ## License
 

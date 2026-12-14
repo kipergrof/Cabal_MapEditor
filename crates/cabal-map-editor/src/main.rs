@@ -12,6 +12,7 @@ mod doc;
 mod env_gpu;
 mod env_ui;
 mod export;
+mod minimap_ui;
 mod new_map_ui;
 mod selection;
 mod selftest;
