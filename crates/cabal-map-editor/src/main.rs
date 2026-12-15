@@ -172,7 +172,7 @@ fn main() {
     }
     let mut vp = egui::ViewportBuilder::default().with_inner_size([1500.0, 900.0]).with_title("CABAL map editor").with_drag_and_drop(true);
     if opts.test_mode {
-        vp = vp.with_position([-3000.0, -3000.0]).with_taskbar(false).with_inner_size(if opts.browser_test.is_some() { [1500.0, 900.0] } else { [1100.0, 700.0] });
+        vp = vp.with_position([-3000.0, -3000.0]).with_taskbar(false).with_inner_size([1500.0, 900.0]); // wide enough for both side panels at any display scale
     }
     let native = eframe::NativeOptions { viewport: vp, renderer: eframe::Renderer::Wgpu, ..Default::default() };
     let res = eframe::run_native("CABAL map editor", native, Box::new(move |cc| Ok(Box::new(app::App::new(cc, opts)))));
