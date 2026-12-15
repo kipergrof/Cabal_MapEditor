@@ -55,21 +55,26 @@ fn brief_text(m: &MergedProfile, style: &str, donor: Option<&str>) -> String {
     let walk_share_p50 = m.ranges.get("walk.walkable_share").map(|r| r.p50).unwrap_or(0.25);
     let clearance_p50  = m.ranges.get("walk.clearance.1").map(|r| r.p50).unwrap_or(2.8);
 
+    let learned_maps = m.maps.len();
     let mut s = String::new();
-    s += &format!("# Generation brief – style: {style}\n\n");
+    s += &format!("# Generation brief – style: {}\n", if style.is_empty() { "all" } else { style });
+    s += &format!("Learned from {} maps: {}\n\n", learned_maps, m.maps.join(", "));
 
     // --- Terrain ---
-    s += "## Terrain\n";
-    s += &format!("- Recommended preset: `{preset}`\n");
+    s += "## Terrain (what the ground looks like in this style)\n";
+    s += &format!("- Terrain preset to use: `{preset}`\n");
     if let Some(hr) = m.ranges.get("terrain.height.2-terrain.height.0") {
-        s += &format!("- Height range: {:.0}..{:.0} units (median {:.0})\n", hr.p10, hr.p90, hr.p50);
+        s += &format!("- Height range p10..p90: {:.0}..{:.0} units (median {:.0})\n", hr.p10, hr.p90, hr.p50);
     }
     if let Some(ws) = m.ranges.get("walk.walkable_share") {
-        s += &format!("- Walkable share: {:.0}..{:.0}% (target ~{:.0}%)\n", ws.p10*100.0, ws.p90*100.0, ws.p50*100.0);
+        s += &format!("- Walkable cells: {:.0}..{:.0}% of map (target ~{:.0}%)\n", ws.p10*100.0, ws.p90*100.0, ws.p50*100.0);
     }
-    s += &format!("- Typical clearance from wall: {:.1} cells median\n", clearance_p50);
+    if let Some(sl) = m.ranges.get("terrain.walk_slope_deg.2") {
+        s += &format!("- Walkable slope p90: {:.0}°; keep walk.max_rise ≤ {:.0} in terrain settings\n", sl.p50, sl.p90 * 1.5);
+    }
+    s += &format!("- Typical wall clearance: {:.1} cells from obstacle\n", clearance_p50);
     if let Some(er) = m.ranges.get("terrain.edge_rise") {
-        s += &format!("- Outer band rise: {:.0}..{:.0} units above walkable median\n", er.p10, er.p90);
+        s += &format!("- Map edge (rim): {:.0}..{:.0} units above walkable ground\n", er.p10, er.p90);
     }
 
     // --- Template groups ---
@@ -170,6 +175,30 @@ fn brief_text(m: &MergedProfile, style: &str, donor: Option<&str>) -> String {
     s
 }
 
+/// Map names to use as learning set for a given style (matches the ingame style families).
+fn style_to_maps(style: &str) -> &'static [&'static str] {
+    let s = style.to_lowercase();
+    if s.contains("desert") || s.contains("canyon") {
+        return &["world_02", "world_08"];
+    }
+    if s.contains("snow") || s.contains("ice") || s.contains("winter") {
+        return &["world_01", "world_07"];
+    }
+    if s.contains("jungle") || s.contains("forest") {
+        return &["world_03", "world_09", "world_28", "world_34", "world_35"];
+    }
+    if s.contains("city") || s.contains("town") || s.contains("port") {
+        return &["world_10", "world_14", "world_36", "world_38"];
+    }
+    if s.contains("dungeon") || s.contains("temple") || s.contains("losetemple") {
+        return &["world_13", "world_19", "world_32"];
+    }
+    if s.contains("lake") || s.contains("grass") || s.contains("field") {
+        return &["world_04", "world_05", "world_06", "world_15", "world_20"];
+    }
+    &[]
+}
+
 fn style_to_folder(style: &str) -> &'static str {
     let s = style.to_lowercase();
     if s.contains("desert") { return "desert"; }
@@ -188,8 +217,23 @@ fn weight_hint(count: u32, all: &[&&cabal_patterns::merged::ModelRule]) -> u32 {
 
 pub(crate) fn call(s: &mut Sessions, _name: &str, a: &A) -> ToolResult {
     use super::patterns_tool;
-    let lib = patterns_tool::library_pub(s, a)?;
     let style = a.str("style").unwrap_or("").to_string();
+
+    // If style given and no explicit 'only', inject the matching map names automatically.
+    let auto_only = style_to_maps(&style);
+    let lib = if !auto_only.is_empty() && a.0.get("only").is_none() {
+        // Build a temporary JSON args with the auto only list injected.
+        let mut args2 = a.0.clone();
+        if let Some(obj) = args2.as_object_mut() {
+            obj.insert("only".into(), serde_json::Value::Array(
+                auto_only.iter().map(|n| serde_json::Value::String(n.to_string())).collect()
+            ));
+        }
+        patterns_tool::library_pub(s, &super::A(&args2))?
+    } else {
+        patterns_tool::library_pub(s, a)?
+    };
+
     let donor = a.str("donor_map").map(String::from);
     let text = brief_text(&lib.merged, &style, donor.as_deref());
     let mut out = vec![Out::Text(text)];
