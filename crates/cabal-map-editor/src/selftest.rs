@@ -124,8 +124,7 @@ impl App {
             println!("selftest: info triangle pick skipped (map has no entities)");
             return;
         }
-        // pick_entity only tests drawn entities whose model box the ray enters from outside, so the target must be one of
-        // those; which entity has a loaded mesh first depends on load timing, hence the explicit conditions below
+        // the target must be a drawn entity whose box the ray enters from outside; which entity has a loaded mesh first depends on load timing, hence the explicit conditions below
         let found = m.entities.iter().enumerate().find_map(|(i, e)| {
             let name = doc.stuff_names.get(e.stuff as usize)?;
             if r.is_hidden(name) || !e.scale.iter().all(|s| *s > 0.5) {
@@ -144,7 +143,7 @@ impl App {
             let dv = [w[0] - o[0], w[1] - o[1], w[2] - o[2]];
             let l = (dv[0] * dv[0] + dv[1] * dv[1] + dv[2] * dv[2]).sqrt();
             let d = [dv[0] / l, dv[1] / l, dv[2] / l];
-            // box entry 0 = the ray starts inside the box, which pick_entity drops (it needs t > 0)
+            // entry 0 = origin inside the box, covered by the separate inside-box check
             crate::view3d::pick_entity_box(m, e, o, d).filter(|t| *t > 0.0)?;
             Some((i, pm, o, d, l))
         });
@@ -158,6 +157,47 @@ impl App {
         let any = crate::view3d::pick_entity(m, Some(r), &doc.stuff_names, o, d);
         self.st_check(hit.map_or(false, |t| t <= l + 0.5), &format!("triangle pick: ray at entity #{} triangle 0 hits the mesh at {:?} (aimed {:.1})", i, hit, l));
         self.st_check(any.is_some(), &format!("pick_entity finds something along that ray: {:?}", any));
+        self.st_inside_box_pick_check();
+    }
+
+    /// Camera inside a drawn entity's box, aimed at a triangle of its mesh: the pick must still hit (issue #19).
+    fn st_inside_box_pick_check(&mut self) {
+        let Some(doc) = self.doc.as_ref() else { return };
+        let Some(r) = self.r3d.as_ref() else { return };
+        let m = doc.mcl();
+        // biggest drawn model with a loaded mesh and a positive-scale placement
+        let best = m.entities.iter().enumerate().filter_map(|(i, e)| {
+            let name = doc.stuff_names.get(e.stuff as usize)?;
+            let s = m.stuffs.get(usize::try_from(e.stuff).ok()?)?;
+            if r.is_hidden(name) || !e.scale.iter().all(|s| *s > 0.5) {
+                return None;
+            }
+            let pm = r.pick_mesh(name)?;
+            if pm.indices.len() < 3 {
+                return None;
+            }
+            let vol: f32 = (0..3).map(|k| (s.vmax[k] - s.vmin[k]).abs() * e.scale[k]).product();
+            Some((vol, i, s.vmin, s.vmax, pm))
+        }).max_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+        let Some((_, i, lo, hi, pm)) = best else {
+            println!("selftest: info inside-box pick skipped (no drawn entity with a loaded mesh)");
+            return;
+        };
+        let e = &m.entities[i];
+        let g = crate::xform::client_height(m, e.pos[0], e.pos[2]);
+        let o = crate::xform::place_point(e.pos, e.rot, e.scale, g, [0, 1, 2].map(|k| (lo[k] + hi[k]) / 2.0));
+        let tri = &pm.indices[0..3];
+        let c: Vec<f32> = (0..3).map(|k| (pm.positions[tri[0] as usize][k] + pm.positions[tri[1] as usize][k] + pm.positions[tri[2] as usize][k]) / 3.0).collect();
+        let w = crate::xform::place_point(e.pos, e.rot, e.scale, g, [c[0], c[1], c[2]]);
+        let dv = [w[0] - o[0], w[1] - o[1], w[2] - o[2]];
+        let l = (dv[0] * dv[0] + dv[1] * dv[1] + dv[2] * dv[2]).sqrt();
+        if l < 1.0 || crate::view3d::pick_entity_box(m, e, o, [dv[0] / l, dv[1] / l, dv[2] / l]) != Some(0.0) {
+            println!("selftest: info inside-box pick skipped (box centre not inside the box or on the triangle)");
+            return;
+        }
+        let d = [dv[0] / l, dv[1] / l, dv[2] / l];
+        let any = crate::view3d::pick_entity(m, Some(r), &doc.stuff_names, o, d);
+        self.st_check(any.map_or(false, |(t, _)| t <= l + 0.5), &format!("inside-box pick: camera in the box of entity #{} aimed at its mesh hits {:?} (aimed {:.1})", i, any, l));
     }
 
     /// The gizmo of the selected entity exists and its arrow tips are hit-testable.

@@ -207,7 +207,8 @@ pub fn pick_placed_mesh(base: V3, rot: [f32; 4], scale: V3, mesh: &crate::models
 
 /// Entity under the ray: oriented model boxes first (cheap, sorted by entry distance), then the triangles of the loaded
 /// meshes of the nearest candidates, so a click through a doorway selects what is visible. Models that are not loaded
-/// (or are boxes) are hit by their box.
+/// (or are boxes) are hit by their box. A box that contains the ray origin (entry 0) is decided by its triangles; with
+/// no mesh it is only a fallback at distance `f32::INFINITY`, so real hits and the terrain win over it.
 pub fn pick_entity(m: &Mcl, r3d: Option<&Renderer3D>, names: &[String], o: V3, d: V3) -> Option<(f32, usize)> {
     let mut cands: Vec<(f32, usize)> = Vec::new();
     for (i, e) in m.entities.iter().enumerate() {
@@ -217,21 +218,31 @@ pub fn pick_entity(m: &Mcl, r3d: Option<&Renderer3D>, names: &[String], o: V3, d
             }
         }
         if let Some(t) = pick_entity_box(m, e, o, d) {
-            if t > 0.0 {
-                cands.push((t, i));
-            }
+            cands.push((t, i));
         }
     }
+    pick_candidates(cands, |i| {
+        let e = &m.entities[i];
+        let mesh = r3d.and_then(|r| names.get(e.stuff as usize).and_then(|nm| r.pick_mesh(nm)));
+        mesh.map(|mesh| pick_entity_mesh(m, e, &mesh, o, d))
+    })
+}
+
+/// `cands` = (box entry distance, id); `mesh_hit(id)` = `None` without a loaded mesh, else its triangle hit.
+fn pick_candidates(mut cands: Vec<(f32, usize)>, mut mesh_hit: impl FnMut(usize) -> Option<Option<f32>>) -> Option<(f32, usize)> {
     cands.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
     let mut best: Option<(f32, usize)> = None;
+    let mut inside_box: Option<usize> = None;
     for (n, (tbox, i)) in cands.into_iter().enumerate() {
         if best.map_or(false, |b| tbox > b.0) || n >= 160 {
             break;
         }
-        let e = &m.entities[i];
-        let mesh = r3d.and_then(|r| names.get(e.stuff as usize).and_then(|nm| r.pick_mesh(nm)));
-        let t = match mesh {
-            Some(mesh) => pick_entity_mesh(m, e, &mesh, o, d),
+        let t = match mesh_hit(i) {
+            Some(t) => t,
+            None if tbox == 0.0 => {
+                inside_box.get_or_insert(i);
+                None
+            }
             None => Some(tbox),
         };
         if let Some(t) = t {
@@ -240,7 +251,43 @@ pub fn pick_entity(m: &Mcl, r3d: Option<&Renderer3D>, names: &[String], o: V3, d
             }
         }
     }
-    best
+    best.or(inside_box.map(|i| (f32::INFINITY, i)))
+}
+
+#[cfg(test)]
+mod pick_tests {
+    use super::pick_candidates;
+
+    // mesh answers: Some(Some(t)) hit, Some(None) mesh missed, None no mesh
+    fn run(c: Vec<(f32, usize)>, f: impl Fn(usize) -> Option<Option<f32>>) -> Option<(f32, usize)> {
+        pick_candidates(c, f)
+    }
+
+    #[test]
+    fn inside_box_with_triangle_ahead_hits() {
+        assert_eq!(run(vec![(0.0, 3)], |_| Some(Some(40.0))), Some((40.0, 3)));
+    }
+
+    #[test]
+    fn inside_box_nearest_triangle_wins_over_farther_entity() {
+        let r = run(vec![(0.0, 1), (10.0, 2)], |i| Some(Some(if i == 1 { 40.0 } else { 15.0 })));
+        assert_eq!(r, Some((15.0, 2)));
+    }
+
+    #[test]
+    fn inside_box_without_triangle_yields_to_other_entity() {
+        let r = run(vec![(0.0, 1), (30.0, 2)], |i| if i == 1 { Some(None) } else { None });
+        assert_eq!(r, Some((30.0, 2)));
+        // meshless inside box is also overridden by a real hit
+        let r = run(vec![(0.0, 1), (30.0, 2)], |i| if i == 1 { None } else { Some(Some(35.0)) });
+        assert_eq!(r, Some((35.0, 2)));
+    }
+
+    #[test]
+    fn inside_box_alone_falls_back_behind_everything() {
+        assert_eq!(run(vec![(0.0, 1)], |_| None), Some((f32::INFINITY, 1)));
+        assert_eq!(run(vec![(0.0, 1)], |_| Some(None)), None);
+    }
 }
 
 fn sub3(a: V3, b: V3) -> V3 {
