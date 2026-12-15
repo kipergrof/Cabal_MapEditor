@@ -160,16 +160,28 @@ pub struct Extracted {
     /// Mesh vertex Y where a vertex exists, the map's height grid elsewhere.
     pub heights: Vec<f32>,
     pub problems: Vec<String>,
+    /// Blocks (`bx*8+bz`) with a face that is no grid-cell triangle or with conflicting face textures: regenerating them would lose data.
+    pub bad_blocks: Vec<usize>,
 }
 
 /// Inverse of the generator. Needs every face to be one of the two triangles of a grid cell with a texture id < 256.
 pub fn extract_layers(mcl: &Mcl) -> Extracted {
+    extract_blocks(mcl, None)
+}
+
+/// `extract_layers` restricted to the blocks in `only` (other blocks stay empty, heights come from the height grid).
+pub fn extract_blocks(mcl: &Mcl, only: Option<&[usize]>) -> Extracted {
+    let mut bad_blocks = Vec::new();
     let mut lay = TerrainLayers { tile1: vec![0; A_DIM * A_DIM], tile2: vec![0; A_DIM * A_DIM], alpha: vec![0; H_DIM * H_DIM], coord_size: vec![2; 256.max(mcl.textures.len())] };
     let mut heights = mcl.height.clone();
     let mut cs_votes = vec![[0u32; 2]; lay.coord_size.len()];
     let (mut bad_face, mut conflicts) = (0usize, 0usize);
     for (b, blk) in mcl.blocks.iter().enumerate() {
+        if only.is_some_and(|o| !o.contains(&b)) {
+            continue;
+        }
         let bz = b % 8;
+        let before = bad_face + conflicts;
         for (detail, m) in [(true, &blk.mesh1), (false, &blk.mesh2)] {
             if !m.exists() {
                 continue;
@@ -220,6 +232,9 @@ pub fn extract_layers(mcl: &Mcl) -> Extracted {
                 }
             }
         }
+        if bad_face + conflicts != before {
+            bad_blocks.push(b);
+        }
     }
     for (t, v) in cs_votes.iter().enumerate() {
         if v[0] > v[1] {
@@ -233,7 +248,7 @@ pub fn extract_layers(mcl: &Mcl) -> Extracted {
     if conflicts > 0 {
         problems.push(format!("{conflicts} cells with conflicting face textures"));
     }
-    Extracted { layers: lay, heights, problems }
+    Extracted { layers: lay, heights, problems, bad_blocks }
 }
 
 /// Rebuilds one block of `mcl` from its own current content (tiles/alpha from the meshes, heights from the vertices).

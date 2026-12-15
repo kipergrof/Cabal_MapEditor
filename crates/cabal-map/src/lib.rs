@@ -10,6 +10,7 @@ pub mod group;
 pub mod mcl;
 pub mod place;
 pub mod new_map;
+pub mod paint_tex;
 pub mod render;
 pub mod terrain_mesh;
 pub mod texture_src;

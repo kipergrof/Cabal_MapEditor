@@ -760,7 +760,7 @@ impl App {
             if m.command || m.alt || i.pointer.secondary_down() {
                 return None;
             }
-            [(Key::V, Tool::Select), (Key::A, Tool::Add), (Key::B, Tool::Walk), (Key::H, Tool::Height), (Key::T, Tool::Floor), (Key::C, Tool::Paint), (Key::K, Tool::CloneColor)]
+            [(Key::V, Tool::Select), (Key::A, Tool::Add), (Key::B, Tool::Walk), (Key::H, Tool::Height), (Key::T, Tool::Floor), (Key::P, Tool::Texture), (Key::C, Tool::Paint), (Key::K, Tool::CloneColor)]
                 .into_iter()
                 .find(|(k, _)| i.key_pressed(*k))
                 .map(|(_, t)| t)
@@ -1031,6 +1031,7 @@ impl App {
                     }
                 });
             }
+            Tool::Texture => {}
             Tool::Paint => {
                 ui.horizontal(|ui| {
                     ui.color_edit_button_srgb(&mut st.color);
@@ -1057,6 +1058,9 @@ impl App {
         }
         if self.tools.tool == Tool::Add {
             self.model_picker(ui);
+        }
+        if self.tools.tool == Tool::Texture {
+            self.texbrush_panel(ui);
         }
     }
 

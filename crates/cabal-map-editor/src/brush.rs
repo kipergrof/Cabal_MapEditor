@@ -10,10 +10,11 @@ pub enum Tool {
     Floor,
     Paint,
     CloneColor,
+    Texture,
 }
 
 impl Tool {
-    pub const ALL: [Tool; 7] = [Tool::Select, Tool::Add, Tool::Walk, Tool::Height, Tool::Floor, Tool::Paint, Tool::CloneColor];
+    pub const ALL: [Tool; 8] = [Tool::Select, Tool::Add, Tool::Walk, Tool::Height, Tool::Floor, Tool::Texture, Tool::Paint, Tool::CloneColor];
     pub fn label(self) -> &'static str {
         match self {
             Tool::Select => "Select (V)",
@@ -23,6 +24,7 @@ impl Tool {
             Tool::Floor => "Floor texture (T)",
             Tool::Paint => "Colour paint (C)",
             Tool::CloneColor => "Colour clone (K)",
+            Tool::Texture => "Texture brush (P)",
         }
     }
     pub fn short(self) -> &'static str {
@@ -34,10 +36,11 @@ impl Tool {
             Tool::Floor => "Floor",
             Tool::Paint => "Paint",
             Tool::CloneColor => "Clone",
+            Tool::Texture => "Texture",
         }
     }
     pub fn is_brush(self) -> bool {
-        matches!(self, Tool::Walk | Tool::Height | Tool::Floor | Tool::Paint)
+        matches!(self, Tool::Walk | Tool::Height | Tool::Floor | Tool::Texture | Tool::Paint)
     }
 }
 
@@ -76,6 +79,7 @@ pub struct ToolState {
     pub add_model: String,
     pub add_yaw: f32,
     pub add_scale: f32,
+    pub tex: crate::texbrush::TexBrush,
 }
 
 impl Default for ToolState {
@@ -100,6 +104,7 @@ impl Default for ToolState {
             add_model: String::new(),
             add_yaw: 0.0,
             add_scale: 1.0,
+            tex: Default::default(),
         }
     }
 }
@@ -179,6 +184,7 @@ pub fn apply(ed: &mut Editor, st: &ToolState, rects: &[Rect]) -> Result<String, 
             }
             Ok(format!("floor texture {}", st.tex_id))
         }
+        Tool::Texture => crate::texbrush::apply(ed, st, rects),
         Tool::Paint => {
             let b = bbox(rects).unwrap();
             ed.paint_colormap(b, st.color, st.opacity).map_err(e2s)?;

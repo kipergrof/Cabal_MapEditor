@@ -67,6 +67,7 @@ File > New map... makes a flat map (see "New maps"). Open with File > Open, by c
 | Walkable brush (B) | paint/clear attribute bits, round/square brush, rectangle drag |
 | Height brush (H) | raise / lower / flatten / smooth |
 | Floor texture (T) | paint the per-face texture (base / detail / both) |
+| Texture brush (P) | paint layer 1 / layer 2 / blend alpha with a palette of the map's textures, see "Texture brush" |
 | Colour paint (C) | colour, opacity, size, eyedropper (button or Alt+click) |
 | Colour clone (K) | drag a source rectangle, click to paste its colours |
 | Tools > Auto-fill blocked cells | proposes blocked cells from model geometry, see below |
@@ -91,6 +92,17 @@ With the Select tool, **Shift+click** adds an entity, **Ctrl+click** toggles it,
 | Ctrl+C / Ctrl+X / Ctrl+V | copy / cut / paste; the system clipboard holds a small JSON text (`cabal-map-editor/entities`), so it works between maps and editor instances. Paste lands on the pointer's terrain position (else the view centre); "In place" pastes at the copied position. Models missing from the target map are added to its model table once, heights above ground are kept, items outside the map are skipped |
 
 An entity's Y is stored relative to the terrain (the game adds the terrain height under x/z). **Snap to ground** therefore sets: "origin on ground" = relative Y 0; "bounds bottom on ground" = Y such that the lowest corner of the model's rotated, scaled bounds box touches the terrain. "Align to slope" first tilts the model to the terrain normal (its yaw is kept, pitch and roll are replaced). Rotation is about the vertical axis and keeps each entity's pitch and roll; +a then -a restores the group.
+
+### Texture brush
+
+The ground is two texture layers per cell: **layer 1** (tile1, the sparse detail mesh) and **layer 2** (tile2, the base mesh that covers every cell); the detail layer's vertex alpha is the weight of layer 2 (see `docs/mcl-format.md`, "Ground look"). The Texture brush (P; 2D and 3D view, round or square, size, rectangle drag) has four modes:
+
+- **Layer 1 (detail)**: paints the chosen texture over the base; its visibility at each cell corner follows strength x falloff (hard edge at falloff 0, linear to the rim at 1), so the edge fades into whatever lies below.
+- **Layer 2 (base)**: sets the base texture of the cells and fades out a detail layer on top by the same weight.
+- **Blend alpha**: moves the blend of existing detail cells toward a chosen value (0 = layer 1 only, 255 = layer 2 only).
+- **Erase layer 1**: removes the detail layer.
+
+The palette shows thumbnails of the map's texture table. **Add texture...** appends a PNG, BMP or DXT1 DDS to the table (converted to DXT1 with a full mip chain, identical images are reused, ids stop at 255). The file must lie in the texture folder `<Data>\MapTexture` (or the configured `map_texture_dir`); the dialog opens there and files outside it are refused. The table stores the DDS itself, not a file name. Every stroke is one undo step. Painting regenerates the 32x32-cell blocks it touches with the shared terrain mesh generator (UVs and face order of those blocks become the generator's, other blocks stay untouched); blocks whose faces are not plain grid-cell triangles are skipped instead of damaged. An added texture changes the table size, which lies in the checksummed bytes [40,552): the Changes tab warns, regenerate the client's `xdata.enc` entry. Painting alone does not touch that block. MCP: `map_paint_texture`, `map_add_texture`, `map_list_texture_files`.
 
 ### Water
 
@@ -289,6 +301,8 @@ All tools take an optional `map` (session id from `map_open`, default: the last 
 | `map_get_environment`, `map_set_environment` | Light, fog, env objects: stored values, the effective look (with fallbacks and notes) and the sky texture status; edit fog start/end/colour, light direction/diffuse/specular/ambient, env objects |
 | `map_set_grid` | Bulk write of heights and/or full attribute dwords for a rect |
 | `map_set_face_texture` | Per-face terrain texture (base / detail / both layer) |
+| `map_paint_texture` | Texture brush: `mode` layer1 / layer2 / alpha / erase, `rect`/`block` or `center` + `radius` (`round`), `texture`, `alpha`, `strength`, `falloff`; one undo step |
+| `map_add_texture`, `map_list_texture_files` | Add a PNG/BMP/DXT1 DDS from the texture folder to the map's table (returns the id; `size` for converted images); list the files that can be added |
 | `map_paint_colormap`, `map_copy_colormap` | Colour map painting and copying (8 px per cell) |
 | `map_paint_image` | Blend an RGBA image into the colour map (base64, per-pixel alpha) |
 | `map_undo`, `map_redo`, `map_diff`, `map_validate` | History, change summary, structural checks |

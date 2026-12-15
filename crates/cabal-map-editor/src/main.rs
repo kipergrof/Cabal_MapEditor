@@ -25,6 +25,7 @@ mod problems;
 mod multisel;
 mod sel_panel;
 mod render3d;
+mod texbrush;
 mod thumbs;
 mod xform;
 mod water_gpu;

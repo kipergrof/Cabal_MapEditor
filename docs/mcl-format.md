@@ -41,6 +41,15 @@ What the 3D viewport and `cabal-map render --ground` draw (`crates/cabal-map/src
 - Colour map combine (default): `result = clamp(tile * colourmap * 2)`, i.e. D3DTOP_MODULATE2X (0x80 is neutral); `--ground-combine addsigned` gives `tile + (colourmap - 0.5)`. Both are inferences from the data, not read from the client. Measured on 39 shipped maps (ground pixels): add-signed pushes 16 % of the pixels to black (up to 20-47 % on shadowed maps, destroying the texture there), modulate-by-two 4.8 % (0-5 % on the same maps); on bright maps the two give similar means, modulate-by-two with a little more contrast. A baked light map that erases the ground texture in shadow is unlikely to be intended, hence modulate-by-two. Plain modulate (`tile * colourmap`) would make every map dark: colour maps average 0.28-0.44 luminance and at most 6 % of the cells exceed 0.75, while a sand map with a 0.51 mean tile and a 0.39 mean colour map gives 0.41 (add-signed) vs 0.20 (modulate). The averages of modulate-by-two and add-signed are similar.
 - Cells whose faces use a NULL / non-DXT1 texture, or whose mesh does not map onto the cell grid, fall back to the colour map alone. In the 2011-era client 49 blocks (world 19) do; in an EP39 client 177 blocks (worlds 19, 66, 67) do.
 
+## Texture brush
+
+`cabal_map::paint_tex` edits the ground on the grid model of `terrain_mesh`: the touched blocks (plus the neighbours a shared corner alpha reaches) are extracted into tile1 / tile2 / corner alpha, edited and regenerated. Untouched blocks keep their bytes; a block whose faces are not plain grid-cell triangles (or disagree on a cell's texture) is skipped. Weights: a cell is painted when its centre lies inside the brush; a corner's weight is `clamp((R + 0.75 - d) / (falloff * (R + 0.75)), 0, 1)` (R = radius in cells, d = distance of the corner to the brush centre) times strength.
+
+- Layer 1: tile1 = texture on the painted cells, corner alpha moves toward 0 (tile1 shows) by the weight. A corner with no detail cell around it counts as alpha 255 (only the base is visible there), so a soft edge fades out into the base.
+- Layer 2: tile2 = texture; corner alpha of existing detail moves toward 255.
+- Alpha: corner alpha of existing detail cells moves toward the target. Erase: tile1 = none.
+- Face layers store texture ids in one byte, so added textures get ids <= 255 (appended, no slot is reused); an added texture is stored as DXT1 DDS with a full mip chain. The table size is part of the client-checked bytes [40,552); painting is not.
+
 ## Water
 
 Water is not a mesh in the `.mcl`. It is made of three things:

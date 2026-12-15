@@ -636,7 +636,7 @@ impl App {
             }
         } else if let Some((cx, cz, _)) = self.hover {
             if t.is_brush() && !self.tools.rect_mode {
-                if matches!(t, Tool::Walk | Tool::Floor) && self.tools.circle && self.tools.size > 2 {
+                if matches!(t, Tool::Walk | Tool::Floor | Tool::Texture) && self.tools.circle && self.tools.size > 2 {
                     let off = if self.tools.size % 2 == 0 { 0.0 } else { 0.5 };
                     ring = [(cx as f32 + off) * CELL, (cz as f32 + off) * CELL, self.tools.size as f32 * CELL / 2.0, 0.0];
                 } else {

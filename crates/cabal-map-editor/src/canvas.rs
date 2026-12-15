@@ -419,6 +419,7 @@ impl App {
                     Tool::Paint | Tool::Height => dab_rects(cell, self.tools.size, false),
                     _ => dab_rects(cell, self.tools.size, self.tools.circle),
                 };
+                self.tools.tex.center = Some(cell);
                 let st = self.tools.clone();
                 let doc = self.doc.as_mut().unwrap();
                 if !*any {

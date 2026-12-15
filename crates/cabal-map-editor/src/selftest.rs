@@ -651,7 +651,83 @@ impl App {
             23 => {
                 self.st_check(self.new_map.dialog.is_some(), "New map dialog stays open while drawn");
                 self.new_map.dialog = None;
-                self.st().step = 600;
+                self.st().step = 300;
+            }
+            300 => {
+                // texture brush: strokes through the tool handlers (layer 1, layer 2), the MCP path, one undo step each
+                use cabal_map::terrain_mesh::extract_layers;
+                use cabal_map::testdata::dds_dxt1;
+                let doc = self.doc.as_mut().unwrap();
+                let a = doc.ed_mut().add_texture(dds_dxt1(64, 64, [230, 50, 40])).map(|r| r.0).unwrap_or(0) as u32;
+                let b = doc.ed_mut().add_texture(dds_dxt1(64, 64, [40, 90, 230])).map(|r| r.0).unwrap_or(0) as u32;
+                let depth = doc.ed().undo_depth().0;
+                self.tools.size = 12;
+                self.tools.circle = true;
+                self.tools.rect_mode = false;
+                self.tools.tex.strength = 1.0;
+                self.tools.tex.falloff = 0.4;
+                self.tools.tex.mode = cabal_map::paint_tex::TexMode::Layer1;
+                self.tools.tex.tex = a;
+                self.sim_stroke(ctx, Tool::Texture, (110, 120), (122, 120));
+                self.tools.tex.mode = cabal_map::paint_tex::TexMode::Layer2;
+                self.tools.tex.tex = b;
+                self.sim_stroke(ctx, Tool::Texture, (140, 120), (146, 120));
+                let (steps, ex) = { let d = self.doc.as_ref().unwrap(); (d.ed().undo_depth().0, extract_layers(d.mcl())) };
+                self.st_check(steps == depth + 2, "texture brush: one undo step per stroke");
+                self.st_check(ex.problems.is_empty() && ex.layers.tile1[116 * 256 + 120] == a as u8, "texture brush: layer 1 stroke painted tile1");
+                self.st_check(ex.layers.tile2[143 * 256 + 120] == b as u8 && ex.layers.tile2[10 * 256 + 10] != b as u8, "texture brush: layer 2 stroke painted tile2 only near the brush");
+                let r = self.job(ctx, "map_paint_texture", json!({"mode": "alpha", "center": [116, 120], "radius": 3, "alpha": 200}));
+                self.st_check(r.is_ok(), &format!("AI map_paint_texture: {:?}", r.as_ref().map(|s| s.lines().next().unwrap_or("").to_string())));
+                let r = self.job(ctx, "map_list_texture_files", json!({}));
+                self.st_check(match &r { Err(e) => e.contains("texture folder"), Ok(t) => t.contains("image files") }, "AI map_list_texture_files answers");
+                self.st().cell = (128, 120);
+                self.st_camera((128.0, 120.0), 2400.0, -55.0, 0.0);
+                self.tab = Tab::Map3D;
+                self.st().wait = 12;
+                self.st().step = 301;
+            }
+            301 => {
+                let b = self.tools.tex.tex as u16;
+                let got = self.r3d.as_ref().and_then(|r| r.ground_tile(143, 120));
+                self.st_check(got == Some(b), &format!("texture brush: 3D ground table shows texture {:?} (expected {})", got, b));
+                self.screenshot_canvas(ctx);
+                self.st().step = 302;
+            }
+            302 => {
+                if let Ok(p) = self.shot_rx.try_recv() {
+                    let path = self.st().out.join("selftest_texbrush_3d.png");
+                    let ok = std::fs::write(&path, &p).is_ok();
+                    self.st_check(ok, &format!("texture brush 3D screenshot written {}", path.display()));
+                    match png_stats(&p) {
+                        Ok((_, _, colours, _, var)) => self.st_check(colours > 20 && var > 0.02, &format!("texture brush 3D screenshot has content ({} colours, {:.0}% non-dominant)", colours, var * 100.0)),
+                        Err(e) => self.st_check(false, &format!("texture brush screenshot decode: {}", e)),
+                    }
+                    self.tools.tool = Tool::Texture;
+                    self.st().wait = 4;
+                    self.st().step = 303;
+                }
+            }
+            303 => {
+                let tx = self.shot_tx.clone();
+                ctx.request_screenshot(move |img| {
+                    let rgba: Vec<u8> = img.pixels().iter().flat_map(|c| c.to_array()).collect();
+                    let _ = tx.send(png_bytes(img.resolution()[0], img.resolution()[1], &rgba).unwrap_or_default());
+                });
+                self.st().step = 304;
+            }
+            304 => {
+                if let Ok(p) = self.shot_rx.try_recv() {
+                    let path = self.st().out.join("selftest_texbrush_window.png");
+                    let ok = std::fs::write(&path, &p).is_ok();
+                    self.st_check(ok, &format!("texture brush window screenshot written {}", path.display()));
+                    // undo the paint steps (alpha job, two strokes): no detail layer is left
+                    for _ in 0..3 {
+                        self.undo();
+                    }
+                    let ex = cabal_map::terrain_mesh::extract_layers(self.doc.as_ref().unwrap().mcl());
+                    self.st_check(ex.layers.tile1.iter().all(|&t| t == 0), "texture brush: undo removes the strokes");
+                    self.st().step = 600;
+                }
             }
             30..=32 => self.ms_selftest(ctx),
             600 => {
