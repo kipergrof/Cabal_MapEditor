@@ -32,6 +32,7 @@ pub mod terrain_gen;
 pub mod heatmap;
 mod walk_tool;
 mod patterns_tool;
+pub mod spawn_brush;
 
 const MAX_VIEW: u32 = 1280;
 
@@ -345,6 +346,9 @@ impl Sessions {
         }
         if heatmap::OWNS.contains(&name) {
             return heatmap::call(self, name, &a);
+        }
+        if spawn_brush::OWNS.contains(&name) {
+            return spawn_brush::call(self, name, &a);
         }
         if name == "map_view" {
             server::preload_overlays(self, &a);
@@ -1013,6 +1017,7 @@ pub fn tool_defs(attached: bool) -> Vec<Value> {
     v.extend(patterns_tool::tool_defs());
     v.extend(terrain_gen::tool_defs());
     v.extend(heatmap::tool_defs());
+    v.extend(spawn_brush::tool_defs());
     if attached {
         for t in v.iter_mut() {
             if t["name"] == "map_view" {
