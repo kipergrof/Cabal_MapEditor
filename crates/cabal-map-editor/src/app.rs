@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::time::Instant;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tab {
     Map2D,
     Map3D,
@@ -32,6 +32,12 @@ pub enum RightTab {
     Models,
     Server,
 }
+
+/// Side panel width limits: a stored or content-driven width outside them is clamped.
+pub const RIGHT_MIN: f32 = 240.0;
+pub const RIGHT_MAX: f32 = 560.0;
+const LEFT_MIN: f32 = 200.0;
+const LEFT_MAX: f32 = 480.0;
 
 /// 3D ground look.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -145,6 +151,8 @@ pub struct App {
     pub mini: View2D,
     pub in_minimap: bool,
     pub selftest: Option<SelfTest>,
+    /// last frame's right panel rect and tab-bar rect (self-test regression check)
+    pub right_rects: (egui::Rect, egui::Rect),
     pub shot_tx: Sender<Vec<u8>>,
     pub shot_rx: Receiver<Vec<u8>>,
     pub title: String,
@@ -268,6 +276,7 @@ impl App {
             mini: View2D { scale: 1.0, origin: vec2(0.0, 0.0), rect: egui::Rect::NOTHING, fit: true, focus: None },
             in_minimap: false,
             selftest: None,
+            right_rects: (egui::Rect::NOTHING, egui::Rect::NOTHING),
             shot_tx,
             shot_rx,
             title: String::new(),
@@ -302,11 +311,11 @@ impl App {
         if let Some(bt) = o.browser_test {
             app.browser.btest = Some(crate::browser_test::BTest::new(bt));
         }
-        if let Some((_, out)) = o.self_test {
+        if let Some((src, out)) = o.self_test {
             if o.problems_shot {
                 app.problems.shot = Some(crate::problems::ShotJob::new(out.clone()));
             }
-            app.selftest = Some(SelfTest::new(out, o.shots.clone(), o.bench));
+            app.selftest = Some(SelfTest::new(out, o.shots.clone(), o.bench, src));
         }
         app
     }
@@ -1204,11 +1213,12 @@ impl App {
             std::mem::swap(&mut self.view, &mut self.mini);
             ui.separator();
         }
-        ui.horizontal(|ui| {
+        let tabs = ui.horizontal(|ui| {
             for (t, n) in [(RightTab::Entities, "Entities"), (RightTab::Textures, "Textures"), (RightTab::Changes, "Changes"), (RightTab::Models, "Models"), (RightTab::Server, "Server"), (RightTab::Ai, "AI activity")] {
                 ui.selectable_value(&mut self.right, t, n);
             }
         });
+        self.right_rects.1 = tabs.response.rect;
         ui.separator();
         match self.right {
             RightTab::Entities => self.entity_list(ui),
@@ -1274,29 +1284,37 @@ impl App {
         ui.label(RichText::new("Click a texture to use it with the Floor tool.").weak());
         let mut pick = None;
         let cur = self.tools.tex_id as usize;
-        egui::ScrollArea::vertical().id_salt("tex").show(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                for t in &infos {
-                    ui.vertical(|ui| {
-                        let sel = cur == t.id;
-                        match doc.thumb(ctx, t.id) {
-                            Some(h) => {
-                                let r = ui.add(egui::Button::image(egui::Image::new((h.id(), vec2(64.0, 64.0)))).selected(sel));
-                                if r.clicked() {
-                                    pick = Some(t.id);
+        // fixed-size cells: the panel width never depends on the content, and only visible rows get a thumbnail
+        let (cell, gap) = (vec2(84.0, 88.0), ui.spacing().item_spacing);
+        let cols = (((ui.available_width() - ui.spacing().scroll.allocated_width() + gap.x) / (cell.x + gap.x)) as usize).max(1);
+        let rows = infos.len().div_ceil(cols);
+        egui::ScrollArea::vertical().id_salt("tex").auto_shrink([false, false]).show_rows(ui, cell.y, rows, |ui, range| {
+            for row in range {
+                ui.horizontal(|ui| {
+                    for t in infos.iter().skip(row * cols).take(cols) {
+                        ui.allocate_ui(cell, |ui| {
+                            ui.vertical(|ui| {
+                                let sel = cur == t.id;
+                                match doc.thumb(ctx, t.id) {
+                                    Some(h) => {
+                                        let r = ui.add(egui::Button::image(egui::Image::new((h.id(), vec2(64.0, 64.0)))).selected(sel));
+                                        if r.clicked() {
+                                            pick = Some(t.id);
+                                        }
+                                        r.on_hover_text(format!("texture {}: {}x{} {} {} bytes", t.id, t.width, t.height, t.format, t.bytes));
+                                    }
+                                    None => {
+                                        if ui.add_sized([64.0, 64.0], egui::Button::new(format!("{}\n{}", t.id, t.format)).selected(sel)).clicked() {
+                                            pick = Some(t.id);
+                                        }
+                                    }
                                 }
-                                r.on_hover_text(format!("texture {}: {}x{} {} {} bytes", t.id, t.width, t.height, t.format, t.bytes));
-                            }
-                            None => {
-                                if ui.add_sized([64.0, 64.0], egui::Button::new(format!("{}\n{}", t.id, t.format)).selected(sel)).clicked() {
-                                    pick = Some(t.id);
-                                }
-                            }
-                        }
-                        ui.label(RichText::new(format!("#{}  {}/{}", t.id, t.base_faces, t.detail_faces)).small());
-                    });
-                }
-            });
+                                ui.label(RichText::new(format!("#{}  {}/{}", t.id, t.base_faces, t.detail_faces)).small());
+                            });
+                        });
+                    }
+                });
+            }
         });
         if let Some(i) = pick {
             self.tools.tex_id = i as u32;
@@ -1458,8 +1476,9 @@ impl eframe::App for App {
         self.problems_panel(ui);
         // declared before the side panels so it spans the full window width
         self.browser_panel(ui);
-        egui::Panel::left("left").default_size(270.0).show(ui, |ui| self.left_panel(ui));
-        egui::Panel::right("right").default_size(310.0).show(ui, |ui| self.right_panel(ui, &ctx));
+        egui::Panel::left("left").default_size(270.0).size_range(LEFT_MIN..=LEFT_MAX).show(ui, |ui| self.left_panel(ui));
+        let right = egui::Panel::right("right").default_size(310.0).size_range(RIGHT_MIN..=RIGHT_MAX).show(ui, |ui| self.right_panel(ui, &ctx));
+        self.right_rects.0 = right.response.rect;
         egui::CentralPanel::no_frame().show(ui, |ui| {
             if self.doc.is_none() {
                 ui.centered_and_justified(|ui| {

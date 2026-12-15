@@ -42,12 +42,14 @@ pub struct SelfTest {
     bench_lines: Vec<String>,
     /// (cell x, cell z, texture) painted with the floor brush; the renderer's ground table must follow
     floor_probe: Option<(i32, i32, u32)>,
+    /// the map the test was started with (reopened for the panel checks: the generated test map has few textures)
+    src: PathBuf,
 }
 
 impl SelfTest {
-    pub fn new(out: PathBuf, shots: Vec<crate::Shot>, bench: bool) -> SelfTest {
+    pub fn new(out: PathBuf, shots: Vec<crate::Shot>, bench: bool, src: PathBuf) -> SelfTest {
         let step = if shots.is_empty() && !bench { 0 } else { 100 };
-        SelfTest { shot_i_ms: 0, out, step, autofill_before: None, wait: 0, fails: Vec::new(), t0: Instant::now(), cell: (128, 128), eid: 0, link_rx: None, export_rx: None, bake_before: None, bake_depth: 0, shots, shot_i: 0, bench, bench_stage: 0, phase_frames: 0, quiet: 0, phase_t: Instant::now(), acc: (0, 0.0, 0.0, 0.0, Instant::now()), bench_lines: Vec::new(), floor_probe: None }
+        SelfTest { shot_i_ms: 0, out, step, autofill_before: None, wait: 0, fails: Vec::new(), t0: Instant::now(), cell: (128, 128), eid: 0, link_rx: None, export_rx: None, bake_before: None, bake_depth: 0, shots, shot_i: 0, bench, bench_stage: 0, phase_frames: 0, quiet: 0, phase_t: Instant::now(), acc: (0, 0.0, 0.0, 0.0, Instant::now()), bench_lines: Vec::new(), floor_probe: None, src }
     }
 }
 
@@ -200,6 +202,65 @@ impl App {
         self.on_press(ctx, f(from), Modifiers::NONE, false);
         self.on_hold(Some(f(to)), Modifiers::NONE);
         self.on_release(Some(f(to)));
+    }
+
+    /// Every right tab in both main tabs: the panel keeps a sane width and the tab bar stays on screen.
+    fn right_panel_selftest(&mut self, ctx: &egui::Context) {
+        const FRAMES: u32 = 30;
+        const TABS: [(RightTab, &str); 6] = [(RightTab::Entities, "Entities"), (RightTab::Textures, "Textures"), (RightTab::Changes, "Changes"), (RightTab::Models, "Models"), (RightTab::Server, "Server"), (RightTab::Ai, "AI activity")];
+        // step 700 + n: n = (main tab, right tab) combination; phase_frames counts frames inside it
+        let n = (self.st().step - 700) as usize;
+        let (main, (tab, name)) = (if n / 6 == 0 { Tab::Map3D } else { Tab::Map2D }, TABS[n % 6]);
+        if self.st().step == 700 && self.st().phase_frames == 0 {
+            let p = self.st().src.to_string_lossy().to_string();
+            let r = self.job(ctx, "map_open", json!({"path": p, "force": true}));
+            self.st_check(r.is_ok(), &format!("reopen the source map for the panel checks: {:?}", r.map(|t| t.lines().next().unwrap_or("").to_string())));
+        }
+        if self.st().phase_frames == 0 {
+            self.tab = main;
+            self.right = tab;
+            self.st().quiet = u32::MAX;
+            self.st().acc = (0, f32::MAX, 0.0, 0.0, Instant::now());
+        }
+        self.st().phase_frames += 1;
+        if self.st().phase_frames <= 3 {
+            return; // let the layout settle
+        }
+        let (r, t) = self.right_rects;
+        let sc = ctx.content_rect();
+        let a = &mut self.selftest.as_mut().unwrap().acc;
+        a.0 += 1;
+        a.1 = a.1.min(r.width());
+        a.2 = a.2.max(r.width());
+        a.3 += (t.width() > 0.0 && t.height() > 0.0 && sc.contains_rect(t)) as u32 as f32;
+        let textures_3d = tab == RightTab::Textures && main == Tab::Map3D;
+        if textures_3d && self.st().phase_frames == FRAMES - 4 {
+            let tx = self.shot_tx.clone();
+            ctx.request_screenshot(move |img| {
+                let rgba: Vec<u8> = img.pixels().iter().flat_map(|c| c.to_array()).collect();
+                let _ = tx.send(png_bytes(img.resolution()[0], img.resolution()[1], &rgba).unwrap_or_default());
+            });
+        }
+        if self.st().phase_frames < FRAMES {
+            return;
+        }
+        if textures_3d {
+            let p = self.shot_rx.try_recv().unwrap_or_default();
+            let ok = !p.is_empty() && std::fs::write(self.st().out.join("selftest_right_textures.png"), &p).is_ok();
+            self.st_check(ok, "right panel Textures tab screenshot written");
+        }
+        let (frames, lo, hi, vis) = { let a = &self.st().acc; (a.0, a.1, a.2, a.3) };
+        let nt = self.doc.as_ref().map_or(0, |d| d.mcl().textures.len());
+        println!("selftest: right panel ({nt} textures) {:?}/{}: width {:.0}..{:.0}, tab bar visible {}/{}", main, name, lo, hi, vis, frames);
+        self.st_check(lo >= RIGHT_MIN && hi <= RIGHT_MAX, &format!("right panel width in [{RIGHT_MIN},{RIGHT_MAX}] ({main:?}/{name}: {lo:.0}..{hi:.0})"));
+        self.st_check(vis as u32 == frames, &format!("right panel tab bar visible all frames ({main:?}/{name})"));
+        self.st().phase_frames = 0;
+        self.st().step += 1;
+        if self.st().step == 712 {
+            self.right = RightTab::Entities;
+            self.tab = Tab::Map3D;
+            self.st().step = 24;
+        }
     }
 
     pub fn selftest_tick(&mut self, ctx: &egui::Context) {
@@ -782,8 +843,10 @@ impl App {
                 self.st_check(self.doc.as_ref().map_or(false, |d| d.name == "world_99.mcl" && d.modified), "imported .map is the current, unsaved document");
                 let v = self.job(ctx, "map_validate", json!({}));
                 self.st_check(v.as_ref().map_or(false, |t| t.ends_with("0 error(s)")), &format!("imported map validates: {:?}", v.map(|t| t.lines().last().unwrap_or("").to_string())));
-                self.st().step = 24;
+                self.st().phase_frames = 0;
+                self.st().step = 700;
             }
+            700..=799 => self.right_panel_selftest(ctx),
             _ => {
                 let n = self.st().fails.len();
                 let secs = self.st().t0.elapsed().as_secs_f32();
