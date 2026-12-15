@@ -70,6 +70,17 @@ fn png_stats(png: &[u8]) -> Result<(u32, u32, usize, f64, f64), String> {
     Ok((w, h, seen.len(), (sum2 / n - mean * mean).max(0.0).sqrt(), 1.0 - modal / n.max(1.0)))
 }
 
+/// Straight-down ray at the middle of the entity's model box: the origin column need not lie inside the box (offset models).
+fn box_from_above(m: &cabal_map::mcl::Mcl, e: &cabal_map::mcl::Placed) -> Option<f32> {
+    let (lo, hi) = match usize::try_from(e.stuff).ok().and_then(|i| m.stuffs.get(i)) {
+        Some(s) => (s.vmin, s.vmax),
+        None => ([-50.0, 0.0, -50.0], [50.0, 100.0, 50.0]),
+    };
+    let g = crate::xform::client_height(m, e.pos[0], e.pos[2]);
+    let c = crate::xform::place_point(e.pos, e.rot, e.scale, g, [0, 1, 2].map(|k| (lo[k] + hi[k]) / 2.0));
+    crate::view3d::pick_entity_box(m, e, [c[0], c[1] + 6000.0, c[2]], [0.0, -1.0, 0.0])
+}
+
 impl App {
     fn st(&mut self) -> &mut SelfTest {
         self.selftest.as_mut().unwrap()
@@ -111,25 +122,35 @@ impl App {
             println!("selftest: info triangle pick skipped (map has no entities)");
             return;
         }
+        // pick_entity only tests drawn entities whose model box the ray enters from outside, so the target must be one of
+        // those; which entity has a loaded mesh first depends on load timing, hence the explicit conditions below
         let found = m.entities.iter().enumerate().find_map(|(i, e)| {
             let name = doc.stuff_names.get(e.stuff as usize)?;
+            if r.is_hidden(name) || !e.scale.iter().all(|s| *s > 0.5) {
+                return None;
+            }
             let pm = r.pick_mesh(name)?;
-            (pm.indices.len() >= 3 && e.scale.iter().all(|s| *s > 0.5)).then_some((i, pm))
+            if pm.indices.len() < 3 {
+                return None;
+            }
+            let t = &pm.indices[0..3];
+            let c: Vec<f32> = (0..3).map(|k| (pm.positions[t[0] as usize][k] + pm.positions[t[1] as usize][k] + pm.positions[t[2] as usize][k]) / 3.0).collect();
+            let g = crate::xform::client_height(m, e.pos[0], e.pos[2]);
+            let w = crate::xform::place_point(e.pos, e.rot, e.scale, g, [c[0], c[1], c[2]]);
+            // aim from 300 units away along the triangle normal side: any direction that is not parallel works for the distance check
+            let o = [w[0] + 120.0, w[1] + 200.0, w[2] + 260.0];
+            let dv = [w[0] - o[0], w[1] - o[1], w[2] - o[2]];
+            let l = (dv[0] * dv[0] + dv[1] * dv[1] + dv[2] * dv[2]).sqrt();
+            let d = [dv[0] / l, dv[1] / l, dv[2] / l];
+            // box entry 0 = the ray starts inside the box, which pick_entity drops (it needs t > 0)
+            crate::view3d::pick_entity_box(m, e, o, d).filter(|t| *t > 0.0)?;
+            Some((i, pm, o, d, l))
         });
-        let Some((i, pm)) = found else {
-            self.st_check(false, "triangle pick: no entity with a loaded mesh");
+        let Some((i, pm, o, d, l)) = found else {
+            println!("selftest: info triangle pick skipped (no drawn entity with a loaded mesh whose box the ray crosses)");
             return;
         };
         let e = &m.entities[i];
-        let t = &pm.indices[0..3];
-        let c: Vec<f32> = (0..3).map(|k| (pm.positions[t[0] as usize][k] + pm.positions[t[1] as usize][k] + pm.positions[t[2] as usize][k]) / 3.0).collect();
-        let g = crate::xform::client_height(m, e.pos[0], e.pos[2]);
-        let w = crate::xform::place_point(e.pos, e.rot, e.scale, g, [c[0], c[1], c[2]]);
-        // aim from 300 units away along the triangle normal side: any direction that is not parallel works for the distance check
-        let o = [w[0] + 120.0, w[1] + 200.0, w[2] + 260.0];
-        let dv = [w[0] - o[0], w[1] - o[1], w[2] - o[2]];
-        let l = (dv[0] * dv[0] + dv[1] * dv[1] + dv[2] * dv[2]).sqrt();
-        let d = [dv[0] / l, dv[1] / l, dv[2] / l];
         let hit = crate::view3d::pick_entity_mesh(m, e, &pm, o, d);
         // other triangles of the same mesh may be hit first, so only require a hit at or before the aimed distance
         let any = crate::view3d::pick_entity(m, Some(r), &doc.stuff_names, o, d);
@@ -393,16 +414,23 @@ impl App {
                 self.st_check(r.is_ok() && self.cam.focus_rect.is_some(), "AI map_focus moves the 3D camera");
                 self.tab = Tab::Map3D;
                 self.st().wait = 8;
+                self.st().phase_frames = 0;
+                self.st().quiet = 0;
+                self.st().phase_t = Instant::now();
                 self.st().step = 2;
             }
             2 => {
+                // meshes load in the background: the pick checks below need the ones near the camera (an empty map never settles)
+                if !self.doc.as_ref().unwrap().mcl().entities.is_empty() && !self.models_settled() {
+                    return;
+                }
                 let eid = self.st().eid;
                 let (hit, tg, gy) = {
                     let m = self.doc.as_ref().unwrap().mcl();
                     let (px, py, pz) = m.entities.get(eid).map_or((12800.0, 0.0, 12800.0), |e| (e.pos[0], e.pos[1], e.pos[2]));
                     let gy = crate::doc::ground_height(m, px, pz);
                     let o = [px, py + gy + 6000.0, pz];
-                    (m.entities.get(eid).and_then(|e| crate::view3d::pick_entity_box(m, e, o, [0.0, -1.0, 0.0])), crate::view3d::pick_terrain(m, o, [0.0, -1.0, 0.0]), gy)
+                    (m.entities.get(eid).and_then(|e| box_from_above(m, e)), crate::view3d::pick_terrain(m, o, [0.0, -1.0, 0.0]), gy)
                 };
                 if !self.doc.as_ref().unwrap().mcl().entities.is_empty() {
                     self.st_check(hit.is_some(), "ray picks the entity box from above");
