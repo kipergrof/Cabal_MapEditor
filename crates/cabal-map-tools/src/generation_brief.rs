@@ -241,7 +241,7 @@ pub fn settings_overrides(rim: f32, rim_height: f32) -> Value {
 }
 
 /// Learning-set map names per style family (the ingame map families).
-fn style_to_maps(style: &str) -> &'static [&'static str] {
+pub(crate) fn style_to_maps(style: &str) -> &'static [&'static str] {
     let s = style.to_lowercase();
     if s.contains("desert") || s.contains("canyon") {
         return &["world_02", "world_08"];
@@ -421,7 +421,7 @@ pub fn brief(lib: &Library, habits: &BTreeMap<String, Habit>, style: &str, donor
     s += &format!("plan = {skeleton}\n\n");
 
     s += "## Points of interest (one per region, on the region plaza)\n";
-    s += "Build each one with map_place_group: an anchor model at the region centre and the other models by relation (around, along, against, front, near), clear=true on cluttered ground. Never type coordinates object by object: studies on AI scene layout found that no better than random placement. Pick the models from a kit below (they really stand together) and give every region its own theme.\n";
+    s += "Build each one with map_place_group: an anchor model at the region centre and the other models by relation (around, along, against, front, near), clear=true on cluttered ground. Never type coordinates object by object: studies on AI scene layout found that no better than random placement. Pick the models from a kit below (they really stand together) and give every region its own theme. For each region theme call map_examples (keywords from the theme, style) and rebuild the real composition it returns.\n";
     s += &format!("Region centres (cells): {}\n", lay.centres.iter().map(|c| format!("[{:.0},{:.0}]", c[0], c[1])).collect::<Vec<_>>().join(" "));
     if !kits.is_empty() {
         s += "Kits of the learned maps (copy: map_open the source map, prefab_save rect = example cell +-6, prefab_place at a region centre; use each kit once):\n";

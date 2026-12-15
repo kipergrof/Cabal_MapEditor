@@ -41,6 +41,7 @@ pub mod generation_brief;
 pub mod critique;
 pub mod place_group;
 pub mod design_plan;
+pub mod examples;
 
 const MAX_VIEW: u32 = 1280;
 
@@ -142,7 +143,7 @@ pub fn json_to_result(v: &Value) -> ToolResult {
 
 /// Tools that change the document (the GUI refuses them while "Allow AI edits" is off).
 pub fn is_edit_tool(name: &str) -> bool {
-    if style_tools::OWNS.contains(&name) || server::READ_ONLY.contains(&name) || environment::READ_ONLY.contains(&name) || minimap::READ_ONLY.contains(&name) || texpaint::READ_ONLY.contains(&name) || patterns_tool::READ_ONLY.contains(&name) || heatmap::READ_ONLY.contains(&name) || compare::READ_ONLY.contains(&name) || sound_zones::READ_ONLY.contains(&name) || prefabs::READ_ONLY.contains(&name) || generation_brief::READ_ONLY.contains(&name) || critique::READ_ONLY.contains(&name) || design_plan::READ_ONLY.contains(&name) {
+    if style_tools::OWNS.contains(&name) || server::READ_ONLY.contains(&name) || environment::READ_ONLY.contains(&name) || minimap::READ_ONLY.contains(&name) || texpaint::READ_ONLY.contains(&name) || patterns_tool::READ_ONLY.contains(&name) || heatmap::READ_ONLY.contains(&name) || compare::READ_ONLY.contains(&name) || sound_zones::READ_ONLY.contains(&name) || prefabs::READ_ONLY.contains(&name) || generation_brief::READ_ONLY.contains(&name) || critique::READ_ONLY.contains(&name) || design_plan::READ_ONLY.contains(&name) || examples::READ_ONLY.contains(&name) {
         return false;
     }
     !matches!(
@@ -372,6 +373,9 @@ impl Sessions {
         }
         if design_plan::OWNS.contains(&name) {
             return design_plan::call(self, name, &a);
+        }
+        if examples::OWNS.contains(&name) {
+            return examples::call(self, name, &a);
         }
         if terrain_gen::OWNS.contains(&name) {
             return terrain_gen::call(self, name, &a);
@@ -1063,6 +1067,7 @@ pub fn tool_defs(attached: bool) -> Vec<Value> {
     v.extend(critique::tool_defs());
     v.extend(place_group::tool_defs());
     v.extend(design_plan::tool_defs());
+    v.extend(examples::tool_defs());
     v.extend(terrain_gen::tool_defs());
     v.extend(heatmap::tool_defs());
     v.extend(spawn_brush::tool_defs());

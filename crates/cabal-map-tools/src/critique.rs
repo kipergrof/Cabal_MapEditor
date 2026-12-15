@@ -369,7 +369,7 @@ pub fn text(c: &Critique, learned: &[String], top: usize) -> String {
     s
 }
 
-type Learned = Arc<Vec<(String, Vec<Obj>)>>;
+pub(crate) type Learned = Arc<Vec<(String, Vec<Obj>)>>;
 
 fn cache() -> &'static Mutex<HashMap<String, Learned>> {
     static C: OnceLock<Mutex<HashMap<String, Learned>>> = OnceLock::new();
@@ -377,7 +377,7 @@ fn cache() -> &'static Mutex<HashMap<String, Learned>> {
 }
 
 /// Objects of the real maps of the learning set (loaded once per set).
-fn real_maps(paths: &[(String, PathBuf)]) -> Result<Learned, String> {
+pub(crate) fn real_maps(paths: &[(String, PathBuf)]) -> Result<Learned, String> {
     let key = paths.iter().map(|p| p.1.display().to_string()).collect::<Vec<_>>().join("|");
     if let Some(l) = cache().lock().unwrap().get(&key) {
         return Ok(l.clone());
