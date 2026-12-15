@@ -28,6 +28,7 @@ const USAGE: &str = "cabal-map <command>
   minimap --survey <Data dir> [--worlds 1,2] [--search] [--fit-tone]   compare every original minimap of a client with a render
   export-tmap <mcl> --base <tmap> -o <out>
   to-map <mcl> [--out <dir>] [--data <original-editor Data dir>] [--textures <dir>] [--samples <dir>] [--keep-shop] [--overwrite] [--world N]
+  from-map <world.map> -o <out.mcl> [--version 0x3ED] [--textures <MapTexture dir>] [--overwrite]   (.m/.ms/.msr beside the .map are read; models need the client Data folder: --data-dir)
   autofill <mcl> [--rect|--block|--entities] [--mode add|replace] [--band lo,hi] [--min-cover F] [-o out.mcl] [--compare] [--sweep] [--render prefix]   (cabal-map autofill --help)
   mcp [--attach | --headless] [--allow-overwrite]
   bake <mcl> -o <out.mcl> [--before <old.mcl>] [--mode relight|full] [--scope changes|whole|rect|entities] [--dry-run] [--preview out.png] ...   (cabal-map bake --help)
@@ -115,6 +116,7 @@ fn main() -> ExitCode {
         "minimap" => minimap::run(rest),
         "export-tmap" => cmd_export_tmap(rest),
         "to-map" => cmd_to_map(rest),
+        "from-map" => cmd_from_map(rest),
         "bake" if rest.iter().any(|a| a == "--help") => {
             println!("{}", bake::USAGE);
             Ok(true)
@@ -397,4 +399,26 @@ fn cmd_to_map(rest: &[String]) -> Result<bool, String> {
     let o = cabal_map_tools::export::export_map(&mcl, Path::new(path), &args, &cfg, &|m| eprintln!("... {}", m))?;
     println!("{}", o.summary);
     Ok(o.open_errors == 0)
+}
+
+fn cmd_from_map(rest: &[String]) -> Result<bool, String> {
+    use cabal_map_tools::import::{import_map_file, ImportArgs};
+    let a = Args::parse(rest, &["--overwrite"]);
+    let path = Path::new(need(&a, "<map>")?);
+    let out = PathBuf::from(a.get(&["--out", "-o"]).ok_or("missing --out <file.mcl>")?);
+    let cfg = settings_from(&a).to_config(false);
+    cabal_map_tools::check_write_target(&cfg, &out, &[path])?;
+    if out.exists() && !a.has("--overwrite") {
+        return Err(format!("{} exists (use --overwrite)", out.display()));
+    }
+    let version = a.get(&["--version"]).map(cabal_map_tools::new_map::parse_version).transpose()?;
+    let o = import_map_file(path, &cfg, &ImportArgs { textures_dir: None, version })?;
+    let name = out.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
+    let bytes = o.mcl.to_bytes(&name);
+    std::fs::write(&out, &bytes).map_err(|e| format!("{}: {}", out.display(), e))?;
+    let errs = validate(&o.mcl, None, None).iter().filter(|i| i.severity == Severity::Error).count();
+    print!("{}", o.summary);
+    println!("wrote {} ({} bytes, version 0x{:x}, validation errors {})", out.display(), bytes.len(), o.mcl.header.version, errs);
+    println!("{}", cabal_map_tools::import::CAVEAT);
+    Ok(errs == 0)
 }

@@ -61,6 +61,13 @@ impl Doc {
         let mut sess = Sessions::new(cfg);
         let args = json!({"path": path.to_string_lossy()});
         call_tool("map_open", &args, &mut sess)?;
+        if cabal_map_tools::import::is_map_file(path) {
+            // imported from a .map: named like the .mcl it will be saved as, and never "clean" until it is saved
+            let mut d = Doc::from_session(sess, path.to_path_buf(), cabal_map_tools::import::mcl_name(path), ctx)?;
+            d.unsaved = true;
+            d.modified = true;
+            return Ok(d);
+        }
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         Doc::from_session(sess, path.to_path_buf(), name, ctx)
     }

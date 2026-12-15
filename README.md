@@ -12,13 +12,13 @@ A 3D map editor for CABAL Online. It opens the game's `.mcl` map files, shows th
 | `.ebm` models | 0x3ED - 0x3F1 | Tested on a 2011-era client and an EP39 client (6288 of the 6289 models referenced by the EP39 maps parse; one is truncated on disk) |
 | `.ebs` billboards | all found in both clients | Atlas frame 0 |
 | server `worldN-tmap.bin` | read/write | You supply the base file |
-| `.map` (original editor source) | v2/v3, export only | See "Export to .map" |
+| `.map` (original editor source) | v2/v3, import and export | See "Opening a .map" and "Export to .map" |
 
 ### Not supported
 
 - Animation and skinning (models are drawn in bind pose), water reflection/bump/texture (water is a flat translucent tinted surface, see below), particles/effects, glass, flocks, lightmap stage. Such objects are hidden or drawn as plain boxes (a layer toggle).
 - Shadows are not drawn in the viewport; they can be baked into the colour maps (see "Baking shadows"). The baker is verified against original lightmaps, not in the game.
-- Importing `.map` files (export only).
+- A `.map` with more than one terrain cell (none of the samples has one).
 - Anything that is not Windows x64 has not been built or tested.
 
 ## Install
@@ -58,7 +58,7 @@ Example:
 
 ## Controls
 
-File > New map... makes a flat map (see "New maps"). Open with File > Open, by command-line argument, or by dropping a `.mcl` on the window. The opened file is never overwritten: **Save As** writes a new file.
+File > New map... makes a flat map (see "New maps"). Open with File > Open, by command-line argument, or by dropping a `.mcl` or `.map` on the window (see "Opening a .map"). The opened file is never overwritten: **Save As** writes a new file.
 
 | Tool (hotkey) | Use |
 |---|---|
@@ -121,10 +121,22 @@ Limits: the original maps contain slope shading and terrain shadows but no objec
 
 ## Saving and exporting
 
-- **Save As...** writes a new `.mcl`.
+- **Save As...** writes a new `.mcl` (also for a document opened from a `.map`; the `.map` itself is never changed).
 - **Export server tmap...** reads a base `worldN-tmap.bin` that you choose (read only) and writes a copy whose blocked flags match the edited map.
 - **Export minimap...** renders the open map top-down (ground, water, placed models) and writes the client's world map `<output>\UI\Map\<world>_Max.dds` (512x512 DXT3 with mips, transparent margin, north up) plus a PNG preview; presets "match originals" (calibrated on the client's own images) and "plain", optional formats (DXT1, ARGB), sizes and a live preview. See "Minimap" below.
 - **Export .map (original editor source)...** converts the current document (including unsaved edits) to `world_NN.map/.m/.ms/.msr` plus new textures (`w<NN>_*.bmp`) and a conversion report, then runs an offline check of the result. Without a texture library every texture is written out of the `.mcl`; with `map_texture_dir` / `map_samples_dir` configured, existing texture files and per-texture parameters are reused.
+
+### Opening a `.map`
+
+File > Open, drag and drop, the command line, the MCP tool `map_open` and `cabal-map from-map <world.map> -o <out.mcl>` read the original editor's source format. The `.map` becomes an editable document named like the `.mcl` it would be saved as; it stays unsaved until **Save As** and is never overwritten. What is built:
+
+- Terrain meshes (all 64 blocks) are regenerated from the tile layers, vertex alpha and heights by the same generator as new maps.
+- The colour map is merged with the lightmap (colour x light), 256x256 DXT1 per block, so the shading the editor baked is kept and not applied twice.
+- Ground textures are read from the image files named in the `.map` (BMP, JPG, PNG, TGA) and converted to DXT1 with mips. They are searched in `--textures` / `map_texture_dir`, `<serpent_data_dir>\MapTexture`, `MapTexture` next to the map and `..\MapTexture` (the usual `Data\Map` + `Data\MapTexture` layout). A texture that is not found stays an empty entry and is listed as a warning.
+- Entities, stepables, NPCs and warps come from the object list and type entries; model bounding boxes are read from the `.ebm` files when a client Data folder is known (detected from `...\Data\Map\`, or `data_dir`), otherwise they are zero and warp rectangles collapse to the object position. Walk attributes, `.m` override, `.ms` ambience and `.msr` mob codes are read when the companion files lie beside the `.map`.
+- Defaults for what a `.map` does not contain: `.mcl` version 0x3ED (`--version` / `version` to change), env flag 0, entity flag 0, Heightmap2 = editor heights, one empty env object when the list is empty. Mob spawn rectangles stay in the `.msr`; the server side is not touched.
+
+Heights below -200 are clamped by the `.map` format's loader and stay clamped. Verified: synthetic maps round-trip `.mcl` -> `.map` -> import with equal heights, tiles, alpha, attributes, objects, ambience and mobs and a colour error within DXT1 noise (mean abs error <= 1.5 on the test data; 0.62 on the 31 maps of a 2011-era client). Not verified: opening an imported or exported file in the original editor, or in the game client.
 
 ### `.map` export caveats
 
@@ -257,7 +269,7 @@ All tools take an optional `map` (session id from `map_open`, default: the last 
 
 | Tool | Purpose |
 |---|---|
-| `map_open` | Open a `.mcl` in memory (never modified); returns a session id |
+| `map_open` | Open a `.mcl` or a `.map` (+ `.m/.ms/.msr`; options `textures_dir`, `version`) in memory (never modified); returns a session id |
 | `map_new` | Create a flat 256x256-cell map (ground textures from files and/or a donor `.mcl`, optional blocked border) and open it as a session; unsaved until `map_save` |
 | `map_info` | Header, counts, height range, blocked cells, undo depth |
 | `map_view` | Top-down PNG of a rect/block: `overlays` (blocked, grid, entities, npcs, warps, water), `kind` (view, heightmap, attr), `ground: true` for the composed ground look (default: colour map only); a rect end of 256 is read as 255. Attached: `screenshot: true` returns the real 3D viewport |
@@ -306,6 +318,7 @@ The GUI's control endpoint is newline-delimited JSON on `127.0.0.1` only (defaul
     cabal-map minimap --survey <Data dir> [--worlds 1,2] [--search] [--fit-tone]
     cabal-map export-tmap <mcl> --base <tmap> -o <out>
     cabal-map to-map <mcl> [--out <dir>] [--data <original-editor Data dir>] [--keep-shop] [--overwrite]
+    cabal-map from-map <world.map> -o <out.mcl> [--version 0x3ED] [--textures <MapTexture dir>] [--overwrite]
     cabal-map bake <mcl> -o <out.mcl> [--before <old.mcl>] [--mode relight|full] [--scope changes|whole|rect|entities] [--dry-run] [--preview out.png] ...   (cabal-map bake --help)
     cabal-map autofill <mcl> [--rect x0,z0,x1,z1 | --block N | --entities id,..] [--mode add|replace] [--band lo,hi] [--min-cover F] [--fill N] [--no-default-exclude] [-o out.mcl] [--compare | --sweep]
     cabal-map mcp [--attach | --headless] [--allow-overwrite]

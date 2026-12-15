@@ -280,7 +280,7 @@ impl MapFile {
 
         let n = r.i32()?;
         check_count(n, 100_000)?;
-        let mut textures = Vec::with_capacity(n as usize);
+        let mut textures = Vec::with_capacity(cap(n, &r, 20));
         for _ in 0..n {
             let index = r.i32()?;
             let filename = r.string()?;
@@ -308,21 +308,21 @@ impl MapFile {
 
         let n = r.i32()?;
         check_count(n, 1024)?;
-        let mut cells = Vec::with_capacity(n as usize);
+        let mut cells = Vec::with_capacity(cap(n, &r, 4));
         for _ in 0..n {
             cells.push(TerrainCell::read(&mut r)?);
         }
 
         let n = r.i32()?;
         check_count(n, 10_000_000)?;
-        let mut stuffs = Vec::with_capacity(n as usize);
+        let mut stuffs = Vec::with_capacity(cap(n, &r, 2));
         for _ in 0..n {
             stuffs.push(r.string()?);
         }
 
         let n = r.i32()?;
         check_count(n, 10_000_000)?;
-        let mut objects = Vec::with_capacity(n as usize);
+        let mut objects = Vec::with_capacity(cap(n, &r, 40));
         for _ in 0..n {
             let name = r.string()?;
             let pos = r.i32s()?;
@@ -339,7 +339,7 @@ impl MapFile {
         if r.remaining() >= 4 {
             let n = r.i32()?;
             check_count(n, 10_000_000)?;
-            let mut v = Vec::with_capacity(n as usize);
+            let mut v = Vec::with_capacity(cap(n, &r, 4));
             for _ in 0..n {
                 v.push(TypeEntry { object_index: r.i32()?, types: r.u32()?, npc_type: r.u32()?, id: r.u32()? });
             }
@@ -348,7 +348,7 @@ impl MapFile {
                 let n = r.i32()?;
                 // editor: count >= 1000 reads no entries (treats as corrupt); we reject to stay lossless
                 check_count(n, 999)?;
-                let mut v = Vec::with_capacity(n as usize);
+                let mut v = Vec::with_capacity(cap(n, &r, 4));
                 for _ in 0..n {
                     v.push(EnvObject {
                         model: r.string()?,
@@ -488,6 +488,11 @@ impl MapFile {
     pub fn type_of(&self, object_index: usize) -> Option<&TypeEntry> {
         self.type_entries.as_ref()?.iter().find(|t| t.object_index as usize == object_index)
     }
+}
+
+/// Pre-allocation size: at most what the remaining bytes can hold at `min_size` bytes per item.
+fn cap(n: i32, r: &Reader, min_size: usize) -> usize {
+    (n.max(0) as usize).min(r.remaining() / min_size)
 }
 
 fn check_count(n: i32, max: i32) -> Result<()> {

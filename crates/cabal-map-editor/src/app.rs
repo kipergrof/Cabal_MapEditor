@@ -246,7 +246,7 @@ impl App {
             hover: None,
             press: None,
             recent,
-            msg: ("Open a .mcl map (File > Open, drag a file here, or pass it on the command line).".into(), false),
+            msg: ("Open a .mcl or .map (File > Open, drag a file here, or pass it on the command line).".into(), false),
             control,
             allow_ai: !o.no_ai_edits,
             ai_log: VecDeque::new(),
@@ -386,7 +386,7 @@ impl App {
         if !self.confirm_discard() {
             return;
         }
-        let mut d = rfd::FileDialog::new().add_filter("CABAL map", &["mcl"]).set_title("Open .mcl");
+        let mut d = rfd::FileDialog::new().add_filter("CABAL map (.mcl) or original source (.map)", &["mcl", "map"]).set_title("Open .mcl / .map");
         if let Some(dir) = self.default_map_dir() {
             d = d.set_directory(dir);
         }
@@ -623,8 +623,8 @@ impl App {
 
     fn ai_open(&mut self, ctx: &egui::Context, args: &Value) -> Result<String, String> {
         let path = args.get("path").and_then(|v| v.as_str()).ok_or("missing string argument 'path'")?;
-        if !path.to_lowercase().ends_with(".mcl") {
-            return Err("path must be a .mcl file".into());
+        if !path.to_lowercase().ends_with(".mcl") && !path.to_lowercase().ends_with(".map") {
+            return Err("path must be a .mcl or .map file".into());
         }
         if !self.allow_ai {
             return Err("AI edits are switched off in the editor, so it will not switch documents".into());
@@ -1411,7 +1411,7 @@ impl eframe::App for App {
             self.rs = frame.wgpu_render_state().cloned();
         }
         let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
-        if let Some(p) = dropped.into_iter().find(|p| p.extension().map_or(false, |e| e.eq_ignore_ascii_case("mcl"))) {
+        if let Some(p) = dropped.into_iter().find(|p| p.extension().map_or(false, |e| e.eq_ignore_ascii_case("mcl") || e.eq_ignore_ascii_case("map"))) {
             if self.confirm_discard() {
                 self.open_path(&ctx, &p);
             }
@@ -1448,7 +1448,7 @@ impl eframe::App for App {
         egui::CentralPanel::no_frame().show(ui, |ui| {
             if self.doc.is_none() {
                 ui.centered_and_justified(|ui| {
-                    ui.label(RichText::new("Open a .mcl map: File > Open, or drop a file here").size(20.0));
+                    ui.label(RichText::new("Open a .mcl or .map: File > Open, or drop a file here").size(20.0));
                 });
                 return;
             }

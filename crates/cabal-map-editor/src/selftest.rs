@@ -651,9 +651,29 @@ impl App {
             23 => {
                 self.st_check(self.new_map.dialog.is_some(), "New map dialog stays open while drawn");
                 self.new_map.dialog = None;
-                self.st().step = 24;
+                self.st().step = 600;
             }
             30..=32 => self.ms_selftest(ctx),
+            600 => {
+                // .map import: export the generated map (async, answered by the main loop), then open the .map
+                let dir = self.st().out.join("import_map");
+                let _ = std::fs::remove_dir_all(&dir);
+                let (tx, rx) = channel();
+                self.run_job(ctx, Job { tool: "map_export_map".into(), args: json!({"world": 99, "out_dir": dir.to_string_lossy()}), reply: tx });
+                self.st().export_rx = Some(rx);
+                self.st().step = 601;
+            }
+            601 => {
+                let Ok(v) = self.st().export_rx.as_ref().unwrap().try_recv() else { return };
+                self.st_check(v["isError"] == false, &format!("export to .map for the import step: {}", v["content"][0]["text"].as_str().unwrap_or("").lines().next().unwrap_or("")));
+                let p = self.st().out.join("import_map").join("world_99.map");
+                let r = self.job(ctx, "map_open", json!({"path": p.to_string_lossy(), "force": true}));
+                self.st_check(r.is_ok(), &format!("map_open of a .map over the job queue: {:?}", r.as_ref().map(|t| t.lines().next().unwrap_or("").to_string())));
+                self.st_check(self.doc.as_ref().map_or(false, |d| d.name == "world_99.mcl" && d.modified), "imported .map is the current, unsaved document");
+                let v = self.job(ctx, "map_validate", json!({}));
+                self.st_check(v.as_ref().map_or(false, |t| t.ends_with("0 error(s)")), &format!("imported map validates: {:?}", v.map(|t| t.lines().last().unwrap_or("").to_string())));
+                self.st().step = 24;
+            }
             _ => {
                 let n = self.st().fails.len();
                 let secs = self.st().t0.elapsed().as_secs_f32();

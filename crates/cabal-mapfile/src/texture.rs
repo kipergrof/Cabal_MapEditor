@@ -36,7 +36,7 @@ pub struct TextureLibrary {
 
 const THUMB: usize = 8;
 
-fn load_rgb(path: &Path) -> Result<Image> {
+pub fn load_rgb(path: &Path) -> Result<Image> {
     let im = image::open(path).map_err(|e| Error::Invalid(format!("{}: {e}", path.display())))?.to_rgb8();
     Ok(Image { w: im.width() as usize, h: im.height() as usize, rgb: im.into_raw() })
 }

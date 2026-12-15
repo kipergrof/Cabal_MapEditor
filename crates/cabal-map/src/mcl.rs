@@ -168,7 +168,7 @@ pub struct Mcl {
     pub water: (u32, u32, f32, f32),
     pub sections: Vec<Section>,
     /// MD5 of the loaded file; unchanged re-serialization keeps the header md5 field as is.
-    pub(crate) loaded_digest: Option<[u8; 16]>,
+    pub loaded_digest: Option<[u8; 16]>,
 }
 
 pub fn f32_at(b: &[u8], o: usize) -> f32 {

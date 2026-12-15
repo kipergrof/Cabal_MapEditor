@@ -151,3 +151,25 @@ Special shop NPC: the `.mcl` of every client world has an appended NPC (type 1, 
 ### Validation
 
 `cargo test --release` covers the conversion in three ways: a synthetic map (always), real client maps (`CABAL_DATA`), and, when you also provide original `.map` samples and the original texture library (`CABAL_MAP_SAMPLES`, `CABAL_MAP_TEXTURES`), true `.mcl`/`.map` pairs. On the pairs the converted heights, tile layers after the export rules, alpha, object rotation/scale/type and the colour map agree with the real `.map` (heights 99.98-100 %, tiles/alpha/rotation/scale/types 100 %, colour error at DXT1 noise level). The closed loop (`.mcl -> .map -> forward model`) reproduces attributes, sound map, mesh face sets, vertex alpha, CoordSize, object transforms, NPC data, mob codes and ambience 100 %; the open check reports 0 errors on every converted client map.
+
+## 7. Import `.map` -> editor model (`cabal_mapfile::import`; CLI `cabal-map from-map`)
+
+`import::map_to_mcl(&MapFile, &ImportOptions) -> Imported { mcl, warnings, notes }` and `load_map_as_mcl(path, opts)` (reads `.m/.ms/.msr` beside the file). It reuses the forward model of section 4 (`forward::map_to_mcl_sections`) for the invertible parts and `cabal_map::terrain_mesh` for the meshes. Only maps with exactly one terrain cell are accepted; wrong array sizes, non-finite heights and object stuff indices outside the table are errors.
+
+| `.mcl` field | From the `.map` | Default / loss |
+|---|---|---|
+| version, env flag, entity flag | option `version`, default 0x3ED | the `.map` has none; flags 0 |
+| map style, reflect level, fog, light, water | copied (water reordered to the `.mcl` order) | |
+| env objects | copied | empty list -> one null object (the editor's rule) |
+| textures | image `Data\MapTexture\<filename>` -> DXT1 with mips, edge rounded to a power of two in 4..512; entry 0 empty | not found / unreadable -> empty entry + warning (tile ids stay) |
+| heights | `height` clamped to >= -200 | Heightmap2 = Heightmap1 (the stepable raise needs model meshes) |
+| attributes | `.m` when it matches the cell, else `attribute` | |
+| terrain meshes | `tile1/tile2/alpha/height/CoordSize` through the "optimise" rules of section 4 and the mesh generator | vertex/face order is the generator's; cells with heights < -200 differ from shipped meshes |
+| colour maps | per channel `floor(colour * light / 255)`, DXT1 without mips | re-encoding noise (see tests) |
+| sound map | `SoundType & 0xFF` of the winning texture | |
+| stuffs | model paths; bounds from the `.ebm` header through the caller's lookup | no lookup -> zero bounds, warning |
+| entities / stepables / NPCs | objects by type bits; y = PosY (no stepable offset), quaternion from the integer degrees, scale / 100; NPC id low16 = NPC id, high16 = tag swapped to the `.mcl` field order as in the export | |
+| warps | rect = floor(AABB of the model box under the object transform / 100); target = full id | zero bounds -> rect at the object cell. Untested on real data (no sample has warps) |
+| mobs, ambience map and sets | `.msr` codes, `.ms` | missing companion -> empty |
+
+Not imported: camera, material, view range, area/join tables, object names of non-NPC entities, `.msr` NPC/WARP lines and mob rectangles. The test `crates/cabal-mapfile/tests/import.rs` round-trips a synthetic map (all features) and, with `CABAL_DATA`, all client maps `.mcl -> .map -> import`: 0 check errors, at least 60/64 identical terrain blocks per map (0-3 shipped blocks in 5 of 129 maps are ones the generator already does not reproduce), mean colour error 0.62.

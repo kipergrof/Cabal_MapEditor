@@ -2,6 +2,7 @@
 pub mod companion;
 pub mod convert;
 pub mod forward;
+pub mod import;
 pub mod texture;
 pub mod validate;
 pub mod io;
