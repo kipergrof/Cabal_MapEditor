@@ -410,7 +410,11 @@ fn stem(p: &Path) -> String {
 
 pub(crate) fn call(s: &mut Sessions, _name: &str, a: &A) -> ToolResult {
     let lib = super::patterns_tool::library_pub(s, a)?;
-    let sess = s.session_a(a)?;
+    let id = match a.str("map") {
+        Some(m) => m.to_string(),
+        None => s.last.clone().ok_or("no map open: call map_open first")?,
+    };
+    let sess = s.sessions.get(&id).ok_or_else(|| format!("unknown map session '{id}'"))?;
     let me = stem(&sess.source);
     let paths: Vec<(String, PathBuf)> = lib.learned().iter().map(|(p, e)| (e.profile.map.clone(), p.clone())).filter(|(n, p)| n.to_lowercase() != me && stem(p) != me).collect();
     if paths.is_empty() {
@@ -421,9 +425,16 @@ pub(crate) fn call(s: &mut Sessions, _name: &str, a: &A) -> ToolResult {
     let o = objects(&sess.ed.mcl);
     let c = critique(&o, &habits, (sess.ed.mcl.index_x, sess.ed.mcl.index_z));
     let names: Vec<String> = paths.iter().map(|p| p.0.clone()).collect();
-    let mut out = vec![Out::Text(text(&c, &names, a.u("top")?.unwrap_or(15)))];
+    let mut t = text(&c, &names, a.u("top")?.unwrap_or(15));
+    // regions of the design plan, when the AI wrote one
+    let regions = super::design_plan::plan_of(s, sess).map(|plan| super::region_critique::regions(&plan, &o, &habits, &real, (sess.ed.mcl.index_x, sess.ed.mcl.index_z)));
+    match &regions {
+        Some(r) => t += &super::region_critique::text(r),
+        None => t += "no design plan: write one with map_design_plan to get findings per region and theme\n",
+    }
+    let mut out = vec![Out::Text(t)];
     if a.bool("json", false) {
-        out.push(Out::Structured(json!({"critique": c, "flagged_share": c.share()})));
+        out.push(Out::Structured(json!({"critique": c, "flagged_share": c.share(), "regions": regions})));
     }
     Ok(out)
 }

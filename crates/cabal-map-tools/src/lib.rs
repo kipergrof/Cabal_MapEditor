@@ -42,6 +42,7 @@ pub mod critique;
 pub mod place_group;
 pub mod design_plan;
 pub mod examples;
+pub mod region_critique;
 
 const MAX_VIEW: u32 = 1280;
 
