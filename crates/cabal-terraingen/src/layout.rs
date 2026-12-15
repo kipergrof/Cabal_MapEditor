@@ -109,6 +109,47 @@ pub fn relax(h: &mut [f32], m: &[f32], sel: impl Fn(usize, usize) -> bool, limit
     bad
 }
 
+/// Raises the plan's ridges and returns their blocked membership per vertex (0..1, above 0.45 = blocked).
+/// The distance to the polyline is bent by noise (amplitude 0.6 x width, wavelength ~14 cells) so the wall winds
+/// like a hand-made one; the crest varies by +-25 % along it. Applied before the paths, so a path cuts a passage.
+pub fn ridges(h: &mut [f32], ridges: &[crate::plan::RidgeSpec], m: &[f32], seed: u64) -> Vec<f32> {
+    let mut mask = vec![0.0f32; N * N];
+    // ridges meet and cross: the higher one wins instead of stacking
+    let mut raise = vec![0.0f32; N * N];
+    for (ri, r) in ridges.iter().enumerate() {
+        let s = crate::noise::Rng::stream(seed, 70 + ri as u64).next_u64();
+        let (half, height) = (r.width() * 0.5, r.height());
+        let flank = r.width().max(3.0);
+        let wob = r.width() * 0.6;
+        let reach = half + flank + wob + 1.0;
+        let (lo_x, hi_x) = (r.points.iter().map(|p| p[0]).fold(f32::MAX, f32::min), r.points.iter().map(|p| p[0]).fold(f32::MIN, f32::max));
+        let (lo_z, hi_z) = (r.points.iter().map(|p| p[1]).fold(f32::MAX, f32::min), r.points.iter().map(|p| p[1]).fold(f32::MIN, f32::max));
+        let x0 = (lo_x - reach).floor().max(0.0) as usize;
+        let x1 = ((hi_x + reach).ceil() as usize).min(N - 1);
+        let z0 = (lo_z - reach).floor().max(0.0) as usize;
+        let z1 = ((hi_z + reach).ceil() as usize).min(N - 1);
+        for x in x0..=x1 {
+            for z in z0..=z1 {
+                let (fx, fz) = (x as f32, z as f32);
+                let d = r.points.windows(2).map(|w| seg_dist([fx, fz], w[0], w[1]).0).fold(f32::MAX, f32::min);
+                let d = (d + wob * crate::noise::fbm(s, fx / 14.0, fz / 14.0, 3, 0.5)).max(0.0);
+                if d >= half + flank {
+                    continue;
+                }
+                let k = vi(x, z);
+                let crest = height * (1.0 + 0.25 * crate::noise::fbm(s ^ 5, fx / 20.0, fz / 20.0, 2, 0.5));
+                let w = 1.0 - crate::noise::smoothstep(half * 0.5, half + flank, d);
+                raise[k] = raise[k].max(crest * w * m[k]);
+                mask[k] = mask[k].max((1.0 - crate::noise::smoothstep(half * 0.8, half + 1.0, d)) * m[k]);
+            }
+        }
+    }
+    for k in 0..N * N {
+        h[k] += raise[k];
+    }
+    mask
+}
+
 pub struct PathRun {
     pub points: Vec<[f32; 2]>,
     pub width: f32,

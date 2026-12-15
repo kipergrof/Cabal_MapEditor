@@ -167,12 +167,36 @@ pub struct PathSpec {
     pub width: Option<f32>,
 }
 
+/// A raised, always blocked wall of ground along a polyline: the thin ridges that split the regions of real maps.
+/// A path crossing it cuts a passage.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RidgeSpec {
+    /// Polyline (cells), at least two points.
+    pub points: Vec<[f32; 2]>,
+    /// Blocked core width (cells); `None` = 6. The flanks add about the same on each side.
+    #[serde(default)]
+    pub width: Option<f32>,
+    /// Crest height above the ground (units); `None` = 500.
+    #[serde(default)]
+    pub height: Option<f32>,
+}
+
+impl RidgeSpec {
+    pub fn width(&self) -> f32 {
+        self.width.unwrap_or(6.0)
+    }
+    pub fn height(&self) -> f32 {
+        self.height.unwrap_or(500.0)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Plan {
     pub region: Region,
     pub open_areas: Vec<OpenArea>,
     pub paths: Vec<PathSpec>,
+    pub ridges: Vec<RidgeSpec>,
     /// Points (cells) that must all be reachable from each other: warps, spawns, gates.
     pub connect: Vec<[f32; 2]>,
     /// Areas left exactly as they are (heights, walkability, textures).
@@ -209,6 +233,14 @@ impl Plan {
                 return Err("path width must be 1..64 cells".into());
             }
         }
+        for r in &self.ridges {
+            if r.points.len() < 2 || r.points.iter().any(|q| !q[0].is_finite() || !q[1].is_finite()) {
+                return Err("a ridge needs at least two finite points".into());
+            }
+            if !(2.0..=40.0).contains(&r.width()) || !(50.0..=4000.0).contains(&r.height()) {
+                return Err("ridge width must be 2..40 cells and height 50..4000 units".into());
+            }
+        }
         self.keep.iter().try_for_each(Shape::valid)?;
         if self.connect.iter().any(|q| !q[0].is_finite() || !q[1].is_finite()) {
             return Err("connect points must be finite".into());
@@ -217,7 +249,7 @@ impl Plan {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.open_areas.is_empty() && self.paths.is_empty() && self.connect.is_empty()
+        self.open_areas.is_empty() && self.paths.is_empty() && self.connect.is_empty() && self.ridges.is_empty()
     }
 }
 

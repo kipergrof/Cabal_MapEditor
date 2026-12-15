@@ -333,11 +333,14 @@ pub struct Scatter {
     pub cluster: Option<Cluster>,
     pub masks: Masks,
     pub seed: u64,
+    /// Add `density` on top of what is there; default false: palette models already in the region count toward it
+    /// (a brush stroke repeated over the same ground adds nothing once the density is reached).
+    pub additive: bool,
 }
 
 impl Scatter {
     pub fn new(region: Region, palette: Vec<PaletteItem>, density: f32, seed: u64) -> Scatter {
-        Scatter { region, palette, density, cluster: None, masks: Masks::default(), seed }
+        Scatter { region, palette, density, cluster: None, masks: Masks::default(), seed, additive: false }
     }
 
     fn validate(&self) -> Result<()> {
@@ -712,7 +715,7 @@ pub fn plan_with(m: &Mcl, env: &Env, s: &Scatter) -> Result<ScatterPlan> {
 
     let mut existing = 0usize;
     for e in &m.entities {
-        if stuff_ids.contains(&Some(e.stuff)) && area.inside(e.pos[0], e.pos[2]) {
+        if !s.additive && stuff_ids.contains(&Some(e.stuff)) && area.inside(e.pos[0], e.pos[2]) {
             existing += 1;
         }
     }

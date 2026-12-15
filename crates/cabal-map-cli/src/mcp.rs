@@ -88,7 +88,7 @@ impl Server {
                     "protocolVersion": ver,
                     "capabilities": {"tools": {"listChanged": false}},
                     "serverInfo": {"name": "cabal-map", "version": env!("CARGO_PKG_VERSION")},
-                    "instructions": format!("Edit CABAL .mcl maps. Start with map_open, look with map_view, edit, check with map_diff/map_validate, write with map_save (never overwrites the source). Cells are 0..255 (100 world units each); rect = [x0,z0,x1,z1] inclusive.{}", hint)
+                    "instructions": format!("Edit CABAL .mcl maps. Start with map_open, look with map_view, edit, check with map_diff/map_validate, write with map_save (never overwrites the source). Cells are 0..255 (100 world units each); rect = [x0,z0,x1,z1] inclusive. To generate or design a NEW map or a large area, call map_generation_brief first and follow it: real maps are built from a layout (closed border, flat regions split by thin ridges, one connected walkable area, objects clustered at points of interest, only solid models block), never from noise or an even scatter over the whole map.{}", hint)
                 }))
             }
             "ping" => Ok(json!({})),

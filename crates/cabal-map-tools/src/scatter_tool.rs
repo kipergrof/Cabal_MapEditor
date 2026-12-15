@@ -22,8 +22,9 @@ pub fn tool_defs() -> Vec<Value> {
         tool(
             "map_scatter",
             "Scatter a weighted mix of models over a region, on the visual ground (model brush; same code as the editor's Scatter tool). \
-             Deterministic for a given seed. density = objects per 10x10 cells; objects of the palette models already in the region count toward it, \
-             so repeating the call over the same region adds nothing once the density is reached. Spacing holds against every object on the map and the new ones. \
+             Real maps cluster objects (points of interest, ridge feet, blocking clumps on the floors): scatter per area and purpose, not the whole map at one density (see map_generation_brief). \
+             Deterministic for a given seed. density = objects per 10x10 cells; objects of the palette models already in the region count toward it \
+             (additive=true: they do not), so repeating the call over the same region adds nothing once the density is reached. Spacing holds against every object on the map and the new ones. \
              Masks reject spots (walkable / blocked cells, slope, height, water, ground textures, distance from walkable cells, NPCs, warps). \
              dry_run returns counts, the reasons spots were rejected and the planned objects without changing the map. One undo step. \
              Models not yet in the map's table need their .EBM in the Data folder or bounds_min / bounds_max.",
@@ -54,6 +55,7 @@ pub fn tool_defs() -> Vec<Value> {
                     "allow_under_floor": {"type": "boolean", "description": "default false: spots where a floor or stairs hide the ground are skipped"}
                 }},
                 "dry_run": {"type": "boolean", "description": "plan only, change nothing"},
+                "additive": {"type": "boolean", "description": "add 'density' on top of the palette models already in the region instead of counting them toward it (default false; use it when building a map in several passes with shared models)"},
                 "mark_blocked": {"type": "boolean", "description": "afterwards block the cells under the new solid models with the walkability auto-fill (needs the Data folder; same undo step; default false)"}
             }),
             &["region", "palette"],
@@ -170,6 +172,7 @@ pub fn parse_scatter(a: &A) -> Result<Scatter, String> {
     let palette = a.0.get("palette").and_then(|p| p.as_array()).ok_or("missing 'palette' (array)")?.iter().map(item).collect::<Result<Vec<_>, _>>()?;
     let seed = a.0.get("seed").and_then(|s| s.as_u64()).unwrap_or(1);
     let mut sc = Scatter::new(region, palette, a.f("density")?.unwrap_or(1.0), seed);
+    sc.additive = a.bool("additive", false);
     if let Some(c) = a.0.get("cluster").filter(|c| c.is_object()) {
         let g = |k: &str| c.get(k).map(|x| num(x, k)).transpose();
         sc.cluster = Some(Cluster { spacing: g("spacing")?.ok_or("cluster.spacing is required")?, radius: g("radius")?.ok_or("cluster.radius is required")?, seed: c.get("seed").and_then(|s| s.as_u64()).unwrap_or(seed) });

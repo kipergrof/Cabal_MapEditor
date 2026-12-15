@@ -26,7 +26,8 @@ pub fn definition() -> Value {
         "Propose (and apply) blocked cells from the real model geometry: each entity's .ebm triangles are placed like the viewport does and \
          a cell counts as covered when solid geometry occupies enough of it inside a height band above the terrain. Overhead arches and flat \
          decals do not block. dry_run only reports the counts and a sample of cells. mode 'add' (default) never unblocks; 'replace' makes the scope \
-         equal to the proposal. One undo step. Needs the Data folder (models are read from Data\\Object).",
+         equal to the proposal. One undo step. Needs the Data folder (models are read from Data\\Object). \
+         Grass, bushes and decals never block on real maps: pass them in 'exclude' (map_generation_brief lists them as autofill_exclude).",
         json!({
             "rect": rect, "block": {"type": "integer"},
             "entities": {"type": "array", "items": {"type": "integer"}, "description": "entity ids; scope = the cells their geometry touches"},

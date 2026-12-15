@@ -228,6 +228,17 @@ pub fn generate_with(src: &Mcl, plan: &Plan, s: &Settings, seed: u64, texture_st
     let m = layout::modulation(&w);
     let mut marks = Marks::new();
     layout::open_areas(&mut h, &areas, &m, (s.plan_clearance * 0.75).max(3.0), s.walk.open_rise, &mut marks);
+    // ridges before paths: a path crossing a ridge grades a passage through it
+    let ridge = layout::ridges(&mut h, &plan.ridges, &m, seed);
+    // a ridge core beats an open area (no holes where a wall bows into a floor); paths, marked next, beat both
+    for (k, kind) in marks.kind.iter_mut().enumerate() {
+        let (x, z) = (k / C, k % C);
+        let r = (ridge[vi(x, z)] + ridge[vi(x + 1, z)] + ridge[vi(x, z + 1)] + ridge[vi(x + 1, z + 1)]) * 0.25;
+        if r >= 0.45 && *kind == layout::OPEN {
+            *kind = layout::NONE;
+        }
+    }
+    let blocked_land: Vec<f32> = syn.rim.iter().zip(&ridge).map(|(a, b)| a.max(*b)).collect();
     layout::paths(&mut h, &runs, &m, s.walk.path_rise, &mut marks);
     lap(&mut rep, "plan", &mut t);
 
@@ -245,7 +256,7 @@ pub fn generate_with(src: &Mcl, plan: &Plan, s: &Settings, seed: u64, texture_st
     let mut walk = vec![false; C * C];
     let mut corridors = 0;
     for round in 0..4 {
-        walk = walkmask::walkable(&walkmask::Inputs { h: &h, owned: &owned, old_walk: &old_walk, rim: &syn.rim, ravine: &syn.ravine, forced: &forced, walk: &s.walk, plan_only: plan_floors });
+        walk = walkmask::walkable(&walkmask::Inputs { h: &h, owned: &owned, old_walk: &old_walk, rim: &blocked_land, ravine: &syn.ravine, forced: &forced, walk: &s.walk, plan_only: plan_floors });
         if anchors.len() < 2 {
             break;
         }
@@ -266,7 +277,7 @@ pub fn generate_with(src: &Mcl, plan: &Plan, s: &Settings, seed: u64, texture_st
             if joined.contains(&goal) {
                 continue;
             }
-            match walkmask::route(&h, &walk, &syn.rim, &syn.ravine, &forbidden, &joined, goal) {
+            match walkmask::route(&h, &walk, &blocked_land, &syn.ravine, &forbidden, &joined, goal) {
                 Some(cells) => {
                     if cells.len() >= 2 {
                         new_runs.push(PathRun { points: walkmask::smooth_route(&cells), width: s.walk.path_width.min, textured: true });

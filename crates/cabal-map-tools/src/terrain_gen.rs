@@ -132,7 +132,8 @@ pub fn tool_defs() -> Vec<Value> {
          Ground textures by slope/height/landform/path from the map's own texture table (blended detail layer), colour map re-lit with the bake. \
          Both height layers are kept consistent (raise under stepable objects survives), objects follow the ground. Units: cells (1 cell = 100 world units), \
          heights world units. dry_run returns the report and a preview image without changing the map; otherwise one undo step. \
-         Presets: snowy-valleys, desert-canyon, forest-hills, flat-arena-rim; 'settings' overrides any preset field (see docs/terrain-gen.md).",
+         Presets: snowy-valleys, desert-canyon, forest-hills, flat-arena-rim; 'settings' overrides any preset field (see docs/terrain-gen.md). \
+         For a whole new map do not run a bare preset (that gives noise, islands and no layout): take plan and settings from map_generation_brief.",
         json!({
             "preset": {"type": "string", "enum": presets::NAMES},
             "seed": {"type": "integer", "minimum": 0},
