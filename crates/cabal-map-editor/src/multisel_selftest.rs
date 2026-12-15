@@ -59,7 +59,7 @@ impl App {
         let ids = self.ms_st_pick(10);
         if ids.len() < 6 {
             self.st_check(false, &format!("multi-select: only {} usable entities", ids.len()));
-            self.st().step = 21;
+            self.st().step = 400;
             return;
         }
         let ids = ids.to_vec();
@@ -343,7 +343,7 @@ impl App {
                         self.st().step = 31;
                     } else {
                         self.ms.boxsel = None;
-                        self.st().step = 21;
+                        self.st().step = 400;
                     }
                 }
             }

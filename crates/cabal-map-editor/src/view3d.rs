@@ -442,7 +442,11 @@ impl App {
     }
 
     pub fn view3d_ui(&mut self, ui: &mut egui::Ui, rs: Option<&eframe::egui_wgpu::RenderState>) {
-        self.camera_row(ui);
+        if self.walk.active {
+            self.walk_row(ui);
+        } else {
+            self.camera_row(ui);
+        }
         let Some(rs) = rs else {
             ui.label("wgpu render state not available: the 3D viewport needs the wgpu backend");
             return;
@@ -457,12 +461,15 @@ impl App {
 
         // ---- camera input
         let (dt, wheel, rdown, shift) = ui.input(|i| (i.stable_dt.min(0.1), i.smooth_scroll_delta.y, i.pointer.secondary_down(), i.modifiers.shift));
-        if resp.dragged_by(egui::PointerButton::Secondary) {
+        self.walk_frame(ui, &resp, dt, wheel);
+        let walking = self.walk.active;
+        let cam_free = !(walking && self.walk.placed);
+        if cam_free && resp.dragged_by(egui::PointerButton::Secondary) {
             let d = resp.drag_delta();
             self.cam.yaw += d.x * 0.0045;
             self.cam.pitch = (self.cam.pitch - d.y * 0.0045).clamp(-1.55, 1.55);
         }
-        if resp.dragged_by(egui::PointerButton::Middle) {
+        if cam_free && resp.dragged_by(egui::PointerButton::Middle) {
             let d = resp.drag_delta();
             let (r, u, _) = self.cam.basis();
             let k = if self.cam.mode == CamMode::Orbit { self.cam.dist } else { 1500.0 } * 0.0014;
@@ -472,7 +479,7 @@ impl App {
                 CamMode::Free => mv(&mut self.cam.pos),
             }
         }
-        if resp.hovered() && wheel != 0.0 {
+        if cam_free && resp.hovered() && wheel != 0.0 {
             match self.cam.mode {
                 CamMode::Orbit => self.cam.dist = (self.cam.dist * (-wheel * 0.002).exp()).clamp(200.0, 60000.0),
                 CamMode::Free => {
@@ -492,7 +499,7 @@ impl App {
                 (wasd as i32 as f32) * (k(egui::Key::E) - k(egui::Key::Q)),
             )
         });
-        if keys != (0.0, 0.0, 0.0) {
+        if cam_free && keys != (0.0, 0.0, 0.0) {
             let sp = self.cam.speed * dt * if shift { 4.0 } else { 1.0 };
             let (r, _, f) = self.cam.basis();
             let flat = norm([f[0], 0.0, f[2]]);
@@ -529,7 +536,8 @@ impl App {
         };
 
         // ---- gizmo (translate arrows + yaw ring on the selected entity, Select tool only)
-        let gizmo = if self.tools.tool == Tool::Select { self.gizmo_geometry(&rows, rect) } else { None };
+        let pick = if walking { None } else { pick };
+        let gizmo = if self.tools.tool == Tool::Select && !walking { self.gizmo_geometry(&rows, rect) } else { None };
         let mut gizmo_taken = false;
         let primary_pressed = ui.input(|i| i.pointer.primary_pressed());
         if let (Some(g), Some(p), true, true) = (&gizmo, ptr, primary_pressed, resp.hovered()) {
@@ -598,6 +606,8 @@ impl App {
         // ---- tool input (same handlers as the 2D map)
         let (pressed, down, released, mods) = ui.input(|i| (i.pointer.primary_pressed(), i.pointer.primary_down(), i.pointer.primary_released(), i.modifiers));
         let r_held = ui.input(|i| i.key_down(egui::Key::R));
+        self.walk_pointer(pressed && resp.hovered(), ground_hit.map(|g| g.1), mods.shift);
+        let pressed = pressed && !walking;
         if pressed && resp.hovered() && !gizmo_taken && self.browser.armed.is_none() {
             if self.tools.tool == Tool::Select {
                 self.pick_override = Some(pick);
@@ -634,7 +644,7 @@ impl App {
             if let Some((cx, cz, _)) = self.hover {
                 rect_a = w(&CRect::new(start.0.min(cx), start.1.min(cz), start.0.max(cx), start.1.max(cz)));
             }
-        } else if let Some((cx, cz, _)) = self.hover {
+        } else if let Some((cx, cz, _)) = self.hover.filter(|_| !walking) {
             if t.is_brush() && !self.tools.rect_mode {
                 if matches!(t, Tool::Walk | Tool::Floor | Tool::Texture) && self.tools.circle && self.tools.size > 2 {
                     let off = if self.tools.size % 2 == 0 { 0.0 } else { 0.5 };
@@ -693,6 +703,7 @@ impl App {
             box_lines(&mut top, m, e, [1.0, 1.0, 1.0, 0.9]);
         }
         self.ms_overlay_lines(m, &mut top);
+        self.walk_lines(&mut top);
         if let Some(g) = &gizmo {
             let active = if let Some(Press::Gizmo { axis, .. }) = &self.press { Some(*axis) } else { g.hit(ptr.unwrap_or(pos2(-1e4, -1e4))) };
             g.lines(&mut top, active);

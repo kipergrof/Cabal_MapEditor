@@ -18,6 +18,8 @@ pub mod sky;
 pub mod testdata;
 pub mod tmap;
 pub mod validate;
+pub mod walk;
+pub mod walk_cam;
 pub mod water;
 
 pub use edit::{Editor, Rect, Report};

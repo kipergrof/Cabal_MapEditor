@@ -331,6 +331,9 @@ impl App {
     }
 
     pub fn on_press(&mut self, ctx: &egui::Context, c: [f32; 2], mods: egui::Modifiers, r_held: bool) {
+        if self.walk.active {
+            return;
+        }
         if self.srv_press(c) {
             return;
         }
@@ -399,6 +402,9 @@ impl App {
     }
 
     pub fn on_hold(&mut self, cellf: Option<[f32; 2]>, _mods: egui::Modifiers) {
+        if self.walk.active {
+            return;
+        }
         if self.srv_hold(cellf) || self.ms_hold(cellf) {
             return;
         }
@@ -463,6 +469,9 @@ impl App {
     }
 
     pub fn on_release(&mut self, cellf: Option<[f32; 2]>) {
+        if self.walk.active {
+            return;
+        }
         if self.srv_release() || self.ms_release(cellf) {
             return;
         }

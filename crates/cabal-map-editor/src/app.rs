@@ -158,6 +158,7 @@ pub struct App {
     pub bake: crate::bake_ui::BakeUi,
     pub autofill: crate::autofill_ui::AutofillState,
     pub browser: crate::browser::Browser,
+    pub walk: crate::walk::WalkMode,
 }
 
 fn recent_file() -> PathBuf {
@@ -280,6 +281,7 @@ impl App {
             bake: Default::default(),
             autofill: Default::default(),
             browser: crate::browser::Browser::new(),
+            walk: Default::default(),
         };
         if first_run && !o.test_mode && o.self_test.is_none() && o.file.is_none() {
             app.settings_open(true);
@@ -326,6 +328,7 @@ impl App {
         self.last_saved = None;
         self.mini.fit = true;
         self.cam.init = false;
+        self.walk_reset();
         self.reset_models();
     }
 
@@ -726,6 +729,9 @@ impl App {
             return;
         }
         use egui::{Key, Modifiers};
+        if self.walk_hotkeys(ctx) {
+            return;
+        }
         self.ms_hotkeys(ctx);
         let (undo, redo, dup, save, open, del) = ctx.input_mut(|i| {
             (
@@ -874,6 +880,7 @@ impl App {
                     self.bake_dialog_open();
                 }
                 self.autofill_menu(ui);
+                self.walk_menu(ui);
             });
             ui.menu_button("View", |ui| {
                 if ui.button("Fit whole map  (Home)").clicked() {
@@ -890,11 +897,14 @@ impl App {
 
     fn toolbar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            for t in Tool::ALL {
-                if ui.selectable_label(self.tools.tool == t, t.short()).on_hover_text(t.label()).clicked() {
-                    self.tools.tool = t;
+            ui.add_enabled_ui(!self.walk.active, |ui| {
+                for t in Tool::ALL {
+                    if ui.selectable_label(self.tools.tool == t, t.short()).on_hover_text(t.label()).clicked() {
+                        self.tools.tool = t;
+                    }
                 }
-            }
+            });
+            self.walk_toolbar(ui);
             ui.separator();
             let (u, r) = self.doc.as_ref().map_or((0, 0), |d| d.ed().undo_depth());
             if ui.add_enabled(u > 0, egui::Button::new("Undo")).clicked() {

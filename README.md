@@ -71,6 +71,7 @@ File > New map... makes a flat map (see "New maps"). Open with File > Open, by c
 | Colour paint (C) | colour, opacity, size, eyedropper (button or Alt+click) |
 | Colour clone (K) | drag a source rectangle, click to paste its colours |
 | Tools > Auto-fill blocked cells | proposes blocked cells from model geometry, see below |
+| Tools > Walk mode (F8) | walk a marker over the walkable cells with a third-person camera, see "Walk mode" |
 
 Ctrl+Z / Ctrl+Y undo/redo (16 steps), Ctrl+O open, Ctrl+S Save As, G grid, F focus selection. 3D cameras: **Free** (right-drag look, WASD/QE, Shift = x4), **Orbit** (right-drag orbit, wheel distance, middle-drag pan), game-camera preset. The 2D map tab and the minimap show the baked colour maps (the layer "Ground textures (2D)" composes the real ground instead) (wheel zoom, right/middle drag pans, Home fits). Right panel: entities, textures, changes (diff and validation), models (load status, failures), AI activity. Bottom: Problems panel (see "Map check").
 
@@ -111,6 +112,24 @@ Sea tiles (`.ewt` objects) are drawn as one translucent surface at the map's `Re
 ### Lighting: sky, fog and light from the map
 
 The left panel's **Lighting** switch selects the viewport look: **Editor (flat, clear)** is the default (fixed dark background, flat light, no fog); **Game (sky, fog, light)** uses the map's own environment: the sky texture `Data\ENV\<map name>.dds` as a sky box (a gradient from the fog colour when the map has none), distance fog with the map's colour and range on terrain, models and water, and the map's sun direction and colours on models (terrain keeps its baked light). The game's fog range is short for a free camera, so "Fog range: Editor" multiplies it (default x4; "Game" = x1). Values the map stores as garbage (the ambient colour is a placeholder on almost every map, some lights are unset) are replaced by defaults and listed in the panel. **Environment (map data)** edits fog colour / range, sun azimuth and elevation, diffuse / ambient colour and the env object names with undo; MCP: `map_get_environment`, `map_set_environment`. The look is a reconstruction from the data, not a verified copy of the game's renderer; `docs/mcl-format.md` ("Environment") lists what is certain. Self-test screenshots take `--lighting editor|game`.
+
+## Walk mode
+
+**Tools > Walk mode** (toolbar "Walk", hotkey **F8**) puts a marker on the map and walks it through a third-person camera, to check paths, chokepoints and sight lines without starting the game. The marker is a wire cylinder (default 170 units tall, collision half-width 25 units) and walks only on walkable cells (attribute bit 0x01 clear; the map edge is a wall) and follows the terrain height.
+
+| Input | Action |
+|---|---|
+| Left click on a walkable cell | first click places the marker; later clicks plan an A* route (8 directions, a diagonal step never cuts a blocked corner) and walk it; the route is drawn as a yellow line. An unreachable or blocked target is reported in the status bar |
+| Shift+click | place the marker somewhere else |
+| W A S D / arrow keys | walk relative to the camera heading (cancels a click route); the marker slides along walls and never enters a blocked cell |
+| Right-drag / wheel | turn and tilt the camera / zoom, both clamped to the limits below |
+| Esc or F8 | leave walk mode; the editor camera is restored |
+
+Editing tools are off while walking (the tool buttons are disabled and the brushes ignore the mouse), so a stray click cannot change the map. If an edit (for example by an AI) blocks the marker's cell, the marker is taken off and the camera is given back.
+
+**Camera and speed** (menu button in the walk row, one `WalkSettings` struct in `cabal_map::walk_cam`): zoom distance 400..3500 units, camera elevation 8..80 degrees, look-at height 120 units above the feet, walking speed 450 units/s. These are editor defaults for a typical third-person MMO view. **They were not measured from the game client** and may differ from it; adjust them in the panel. Movement is distance based (speed times frame time, cut into short collision substeps), so the walking speed does not depend on the frame rate.
+
+MCP `map_path` (`from`, `to` cells, optional `max_cells`) runs the same search headless: `reachable`, `steps`, `length` in world units, the cell list (capped, `truncated` flag) or the reason it failed (`start_blocked`, `target_blocked`, `out_of_map`, `no_route` with the number of cells reachable from the start). Library: `cabal_map::walk` (`find_path`, `step`, `follow`), `cabal_map::walk_cam`.
 
 ## Server spawns, NPCs and warps
 
@@ -305,6 +324,7 @@ All tools take an optional `map` (session id from `map_open`, default: the last 
 | `map_add_texture`, `map_list_texture_files` | Add a PNG/BMP/DXT1 DDS from the texture folder to the map's table (returns the id; `size` for converted images); list the files that can be added |
 | `map_paint_colormap`, `map_copy_colormap` | Colour map painting and copying (8 px per cell) |
 | `map_paint_image` | Blend an RGBA image into the colour map (base64, per-pixel alpha) |
+| `map_path` | Is there a walkable route between two cells? `from`, `to`, `max_cells`; reachable, steps, length, cell list or the reason (read-only) |
 | `map_undo`, `map_redo`, `map_diff`, `map_validate` | History, change summary, structural checks |
 | `map_save` | Write a new `.mcl`; with `tmap_base` also the synced server tmap: the blocked bit is synced over the whole 256x256 grid by default, `sync_rect` restricts it to the edited area and keeps the base elsewhere |
 | `map_export_map` | Export to the original editor's `.map` source |
@@ -348,7 +368,7 @@ Terrain: one mesh per 32x32-cell block (four vertices per cell), frustum culled.
 
     cabal-map-editor --self-test <mcl> --out <dir> [--shot name,cellX,cellZ[,dist[,pitch[,yaw[,lift]]]]]... [--shot-clean] [--ground textured|colour|flat] [--lighting editor|game] [--bench]
 
-Opens a real window, drives the tool code paths, the control endpoint, saving and reloading, writes screenshots to `<dir>` (`area_<name>.png` for every `--shot`; `lift` raises the orbit target above the ground, in world units, for eye-level views; `--shot-clean` hides the blocked overlay), prints `SELFTEST PASS/FAIL` and exits. `cabal-map-editor --test-mode --browser-test <Data> --out <dir> [--map <mcl>] [--bt-cols 8 --bt-rows 6 --bt-bench N --bt-tag name]` exercises the model browser: index time, a contact sheet of real thumbnails (`sheet_<tag>.png`), cold and cached thumbnail throughput, and with `--map` the ghost, placement, undo and window screenshots. `--align-report <mcl>` prints a statistic of how well the model placement agrees with the blocked cells.
+Opens a real window, drives the tool code paths, the control endpoint, saving and reloading, walk mode (`selftest_walk.png`), writes screenshots to `<dir>` (`area_<name>.png` for every `--shot`; `lift` raises the orbit target above the ground, in world units, for eye-level views; `--shot-clean` hides the blocked overlay), prints `SELFTEST PASS/FAIL` and exits. `cabal-map-editor --test-mode --browser-test <Data> --out <dir> [--map <mcl>] [--bt-cols 8 --bt-rows 6 --bt-bench N --bt-tag name]` exercises the model browser: index time, a contact sheet of real thumbnails (`sheet_<tag>.png`), cold and cached thumbnail throughput, and with `--map` the ghost, placement, undo and window screenshots. `--align-report <mcl>` prints a statistic of how well the model placement agrees with the blocked cells.
 
 ## Troubleshooting
 

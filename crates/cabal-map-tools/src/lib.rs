@@ -25,6 +25,7 @@ pub mod modeldb;
 pub mod new_map;
 pub mod settings;
 pub mod texpaint;
+mod walk_tool;
 
 const MAX_VIEW: u32 = 1280;
 
@@ -129,7 +130,7 @@ pub fn is_edit_tool(name: &str) -> bool {
     }
     !matches!(
         name,
-        "map_info" | "map_view" | "map_get_cells" | "map_list_entities" | "map_list_textures" | "map_list_npcs" | "map_list_warps" | "map_list_models" | "map_diff" | "map_validate" | "map_save" | "map_export_map" | "map_focus" | "map_select" | "models_search" | "model_thumbnail"
+        "map_info" | "map_view" | "map_get_cells" | "map_list_entities" | "map_list_textures" | "map_list_npcs" | "map_list_warps" | "map_list_models" | "map_diff" | "map_validate" | "map_save" | "map_export_map" | "map_focus" | "map_select" | "map_path" | "models_search" | "model_thumbnail"
     )
 }
 
@@ -560,6 +561,7 @@ impl Sessions {
             "map_list_models" => models(sess, &a),
             "map_bake_shadows" => bake::run(sess, &cfg, args),
             "map_autofill_blocked" => autofill_tool::run(sess, &a, cfg.data_dir.clone()),
+            walk_tool::NAME => walk_tool::run(sess, &a),
             "map_undo" => {
                 let r = sess.ed.undo().map_err(e2s)?;
                 Ok(vec![Out::Text(r.summary)])
@@ -948,6 +950,7 @@ pub fn tool_defs(attached: bool) -> Vec<Value> {
         tool("map_list_warps", "List warp rectangles (the shipped maps have none; RECT units unverified).", json!({}), &[], true),
         tool("map_list_models", "Model table of the map (with instance counts) and optionally the .EBM files under an Object directory (default: found next to the opened map).", json!({"filter": {"type": "string"}, "object_dir": {"type": "string"}}), &[], true),
         autofill_tool::definition(),
+        walk_tool::definition(),
         tool("map_undo", "Undo the last edit (16 steps).", json!({}), &[], true),
         tool("map_redo", "Redo an undone edit.", json!({}), &[], true),
         tool("map_diff", "Summary of all changes against the file as opened.", json!({}), &[], true),

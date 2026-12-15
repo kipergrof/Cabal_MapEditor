@@ -20,6 +20,7 @@ mod server_ui;
 mod settings_ui;
 mod util;
 mod view3d;
+mod walk;
 mod models;
 mod problems;
 mod multisel;
