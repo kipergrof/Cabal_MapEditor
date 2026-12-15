@@ -463,9 +463,9 @@ impl ServerWorld {
         self.dirty_files().into_iter().map(|f| (if f.name.starts_with("world") { out_dir.join("Data_World").join(&f.name) } else { out_dir.join(&f.name) }, f)).collect()
     }
 
-    /// Writes the changed files below `out_dir`, never over the file they were loaded from. Unchanged files are
-    /// skipped. Returns the written paths.
-    pub fn save_changed(&mut self, out_dir: &Path) -> Result<Vec<PathBuf>, String> {
+    /// Writes the changed files below `out_dir`, never over the file they were loaded from, and leaves them dirty.
+    /// Unchanged files are skipped. Returns the written paths.
+    pub fn write_changed(&self, out_dir: &Path) -> Result<Vec<PathBuf>, String> {
         let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
         let targets = self.target_paths(out_dir);
         for (t, f) in &targets {
@@ -476,16 +476,20 @@ impl ServerWorld {
             }
         }
         let mut written = Vec::new();
-        let mut saved = Vec::new();
         for (t, f) in targets {
             if let Some(p) = t.parent() {
                 std::fs::create_dir_all(p).map_err(|e| format!("{}: {}", p.display(), e))?;
             }
             std::fs::write(&t, f.scp.to_bytes()).map_err(|e| format!("{}: {}", t.display(), e))?;
-            saved.push(f.name.clone());
             written.push(t);
         }
-        // saved files count as clean until edited again
+        Ok(written)
+    }
+
+    /// `write_changed`, then the written files count as clean until edited again.
+    pub fn save_changed(&mut self, out_dir: &Path) -> Result<Vec<PathBuf>, String> {
+        let written = self.write_changed(out_dir)?;
+        let saved: Vec<String> = self.dirty_files().iter().map(|f| f.name.clone()).collect();
         for f in [&mut self.mmap, &mut self.npc, &mut self.warp].into_iter().flatten().filter(|f| saved.contains(&f.name)) {
             f.orig = f.scp.to_bytes();
         }

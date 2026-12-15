@@ -2,10 +2,30 @@
 //! environment, command-line flags (applied by the binaries on top of `Settings::resolved`).
 //!
 //! Config file: `%APPDATA%/cabal-map-editor/config.toml` (or `$CABAL_MAP_CONFIG`). Keys are all optional:
-//! `data_dir`, `workspace`, `serpent_data_dir`, `map_texture_dir`, `map_samples_dir`, `protected_dirs`, `server_data_dir`.
+//! `data_dir`, `workspace`, `serpent_data_dir`, `map_texture_dir`, `map_samples_dir`, `protected_dirs`, `server_data_dir`, `autosave_minutes`, `allow_mcp_test_run` and the `[test_command]` table.
 use crate::Config;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+
+/// "Test in game" command: a program started directly (never through a shell) with an argument list.
+/// Only File > Settings or the config file set it; no tool and no environment variable can.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TestCommand {
+    pub program: String,
+    /// One entry per argument; placeholders like `{map}` are replaced inside an entry.
+    pub args: Vec<String>,
+    /// Empty = the playtest folder.
+    pub work_dir: String,
+    /// Seconds after which the run is stopped; `0` = no limit.
+    pub timeout_secs: u32,
+}
+
+impl TestCommand {
+    pub fn is_set(&self) -> bool {
+        !self.program.trim().is_empty()
+    }
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -34,6 +54,12 @@ pub struct Settings {
     /// Minutes between recovery copies of unsaved changes; `0` switches autosave off (default 2).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub autosave_minutes: Option<u32>,
+    /// Lets the MCP tool `map_playtest` start the configured test command (off by default).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub allow_mcp_test_run: bool,
+    /// Command of "Tools > Test in game"; the table must stay last for the TOML writer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub test_command: Option<TestCommand>,
 }
 
 pub fn config_path() -> PathBuf {

@@ -96,7 +96,7 @@ impl App {
                 let src = self.st().src.to_string_lossy().to_string();
                 if self.job(ctx, "map_open", json!({"path": src, "force": true})).is_err() {
                     println!("selftest: info scatter steps skipped (map did not reopen)");
-                    self.st().step = 24;
+                    self.st().step = 950;
                     return;
                 }
                 // palette: the map's most used meshes
@@ -114,7 +114,7 @@ impl App {
                 };
                 if models.is_empty() {
                     println!("selftest: info scatter steps skipped (the map has no .ebm models)");
-                    self.st().step = 24;
+                    self.st().step = 950;
                     return;
                 }
                 let sc = &mut self.scatter;
@@ -298,9 +298,9 @@ impl App {
                 self.scatter_preset_roundtrip();
                 self.scatter.pointer_override = None;
                 self.tools.tool = Tool::Select;
-                self.st().step = 24;
+                self.st().step = 950;
             }
-            _ => self.st().step = 24,
+            _ => self.st().step = 950,
         }
     }
 

@@ -134,7 +134,7 @@ pub fn is_edit_tool(name: &str) -> bool {
     }
     !matches!(
         name,
-        "map_info" | "map_view" | "map_get_cells" | "map_list_entities" | "map_list_textures" | "map_list_npcs" | "map_list_warps" | "map_list_models" | "map_diff" | "map_validate" | "map_save" | "map_export_map" | "map_focus" | "map_select" | "map_path" | "models_search" | "model_thumbnail"
+        "map_info" | "map_view" | "map_get_cells" | "map_list_entities" | "map_list_textures" | "map_list_npcs" | "map_list_warps" | "map_list_models" | "map_diff" | "map_validate" | "map_save" | "map_export_map" | "map_focus" | "map_select" | "map_playtest" | "map_path" | "models_search" | "model_thumbnail"
     )
 }
 
@@ -1011,8 +1011,10 @@ pub fn tool_defs(attached: bool) -> Vec<Value> {
         }
         v.push(tool("map_focus", "Scroll/zoom the user's editor view to a cell rect, or to an entity (the entity is also selected). Only available while attached to the GUI.", json!({"rect": rect, "entity": id}), &[], true));
         v.push(tool("map_select", "Get or set the selection in the user's editor. 'entities' (array of ids) replaces the selection, 'entity' selects one, 'add' adds ids, 'clear' empties it; with none of these the current selection is only reported. Returns the selected ids. Only available while attached to the GUI.", json!({"entity": id, "entities": {"type": "array", "items": {"type": "integer", "minimum": 0}}, "add": {"type": "array", "items": {"type": "integer", "minimum": 0}}, "clear": {"type": "boolean"}}), &[], true));
+        v.push(tool("map_playtest", "Run the user's configured 'Test in game' command on the current map (writes <workspace>/playtest first; not a save). The command can only be set by the user in File > Settings and this tool works only when the user switched on 'allow_mcp_test_run'. Actions: start (default), status (state, exit code and last output lines), stop.", json!({"action": {"type": "string", "enum": ["start", "status", "stop"]}}), &[], true));
     }
     v
 }
 
 pub mod endpoint;
+pub mod playtest;

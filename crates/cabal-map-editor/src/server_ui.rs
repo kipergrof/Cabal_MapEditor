@@ -394,7 +394,7 @@ impl App {
         None
     }
 
-    fn srv_item_cell(&self, item: Item) -> Option<(i64, i64)> {
+    pub(crate) fn srv_item_cell(&self, item: Item) -> Option<(i64, i64)> {
         let w = self.srv_world()?;
         match item {
             Item::Spawn(i) => w.spawns.get(i).map(|s| (s.x, s.y)),

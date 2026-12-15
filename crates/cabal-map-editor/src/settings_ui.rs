@@ -1,6 +1,6 @@
 //! Settings dialog (first run and File > Settings): game Data folder, workspace and the optional original-editor folders.
 use crate::app::App;
-use cabal_map_tools::settings::{self, Settings};
+use cabal_map_tools::settings::{self, Settings, TestCommand};
 use eframe::egui;
 use std::path::PathBuf;
 
@@ -14,6 +14,11 @@ pub struct Draft {
     pub samples: String,
     pub protected: String,
     pub autosave: String,
+    pub test_program: String,
+    pub test_args: String,
+    pub test_dir: String,
+    pub test_timeout: String,
+    pub allow_mcp: bool,
     pub first_run: bool,
     pub error: Option<String>,
 }
@@ -38,6 +43,11 @@ impl Draft {
             samples: txt(&s.map_samples_dir),
             protected: s.protected_dirs.iter().map(|p| p.to_string_lossy().into_owned()).collect::<Vec<_>>().join("\n"),
             autosave: s.autosave_minutes_or_default().to_string(),
+            test_program: s.test_command.as_ref().map(|c| c.program.clone()).unwrap_or_default(),
+            test_args: s.test_command.as_ref().map(|c| c.args.join("\n")).unwrap_or_default(),
+            test_dir: s.test_command.as_ref().map(|c| c.work_dir.clone()).unwrap_or_default(),
+            test_timeout: s.test_command.as_ref().map_or(String::new(), |c| if c.timeout_secs > 0 { c.timeout_secs.to_string() } else { String::new() }),
+            allow_mcp: s.allow_mcp_test_run,
             first_run,
             error: None,
         }
@@ -53,6 +63,14 @@ impl Draft {
             map_samples_dir: opt(&self.samples),
             protected_dirs: self.protected.lines().filter_map(opt).collect(),
             autosave_minutes: self.autosave.trim().parse().ok(),
+            allow_mcp_test_run: self.allow_mcp,
+            test_command: Some(TestCommand {
+                program: self.test_program.trim().to_string(),
+                args: self.test_args.lines().map(|l| l.trim_end_matches('\r').to_string()).filter(|l| !l.is_empty()).collect(),
+                work_dir: self.test_dir.trim().to_string(),
+                timeout_secs: self.test_timeout.trim().parse().unwrap_or(0),
+            })
+            .filter(|c| c.is_set()),
         }
     }
 }
@@ -117,6 +135,27 @@ impl App {
                 ui.add(egui::TextEdit::singleline(&mut d.autosave).desired_width(40.0));
                 ui.label("minutes (0 = off): recovery copies of unsaved changes, never over your files");
             });
+            ui.separator();
+            ui.label(egui::RichText::new("Test command (Tools > Test in game, F5)").strong());
+            ui.label(egui::RichText::new("Empty = the button stays disabled. Started directly, not through a shell. Only you can set it here or in the config file.").weak().small());
+            ui.horizontal(|ui| {
+                ui.label("Program         ");
+                ui.add(egui::TextEdit::singleline(&mut d.test_program).desired_width(380.0).hint_text("path of a script or program"));
+                if ui.button("...").clicked() {
+                    if let Some(p) = rfd::FileDialog::new().set_title("Test program").pick_file() {
+                        d.test_program = p.to_string_lossy().into_owned();
+                    }
+                }
+            });
+            ui.label("Arguments, one per line ({map} {tmap} {server_dir} {world} {cell_x} {cell_z} {workspace} work inside a line):");
+            ui.add(egui::TextEdit::multiline(&mut d.test_args).desired_rows(3).desired_width(520.0).font(egui::TextStyle::Monospace).hint_text("--map\n{map}\n--world={world}"));
+            row(ui, "Working folder   ", &mut d.test_dir, "empty = <workspace>/playtest");
+            ui.horizontal(|ui| {
+                ui.label("Timeout");
+                ui.add(egui::TextEdit::singleline(&mut d.test_timeout).desired_width(50.0).hint_text("none"));
+                ui.label("seconds (empty = no limit)");
+            });
+            ui.checkbox(&mut d.allow_mcp, "Let the MCP link start the test command (map_playtest; it can never change the command)");
             ui.separator();
             ui.label("Protected folders (never written to; the Data folder and the folder of an opened map are always protected), one per line:");
             ui.add(egui::TextEdit::multiline(&mut d.protected).desired_rows(2).desired_width(520.0));

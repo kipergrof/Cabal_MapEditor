@@ -26,6 +26,7 @@ mod view3d;
 mod walk;
 mod models;
 mod problems;
+mod playtest_ui;
 mod multisel;
 mod sel_panel;
 mod render3d;

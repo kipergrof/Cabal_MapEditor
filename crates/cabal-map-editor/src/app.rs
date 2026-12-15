@@ -171,6 +171,7 @@ pub struct App {
     pub walk: crate::walk::WalkMode,
     pub auto: crate::autosave_ui::Autosave,
     pub scatter: crate::scatter_ui::ScatterUi,
+    pub playtest: crate::playtest_ui::PlaytestState,
 }
 
 fn recent_file() -> PathBuf {
@@ -297,6 +298,7 @@ impl App {
             walk: Default::default(),
             auto: crate::autosave_ui::Autosave::new(o.self_test.is_none(), &ctx),
             scatter: Default::default(),
+            playtest: Default::default(),
         };
         app.autosave_open_dialog(true);
         if first_run && !o.test_mode && o.self_test.is_none() && o.file.is_none() {
@@ -571,6 +573,12 @@ impl App {
             let _ = reply.send(Self::err_json("no map open in the editor: call map_open (or open a file in the window)"));
             return;
         }
+        if tool == "map_playtest" {
+            let r = self.playtest_ai(ctx, &args);
+            self.log_ai(&tool, &log_args, r.is_ok(), r.as_ref().map(|s| s.as_str()).unwrap_or_else(|e| e.as_str()));
+            let _ = reply.send(result_json(r.and_then(text_ok)));
+            return;
+        }
         if cabal_map_tools::is_edit_tool(&tool) && !self.allow_ai {
             self.log_ai(&tool, &log_args, false, "edits disabled");
             let _ = reply.send(Self::err_json("AI edits are switched off in the editor (status bar: 'Allow AI edits'). Ask the user to enable them."));
@@ -767,6 +775,7 @@ impl App {
             return;
         }
         use egui::{Key, Modifiers};
+        self.playtest_hotkey(ctx);
         if self.walk_hotkeys(ctx) {
             return;
         }
@@ -926,6 +935,7 @@ impl App {
                 }
                 self.autofill_menu(ui);
                 self.walk_menu(ui);
+                self.playtest_menu(ui);
             });
             ui.menu_button("View", |ui| {
                 if ui.button("Fit whole map  (Home)").clicked() {
@@ -951,6 +961,7 @@ impl App {
                 }
             });
             self.walk_toolbar(ui);
+            self.playtest_toolbar(ui);
             ui.separator();
             let (u, r) = self.doc.as_ref().map_or((0, 0), |d| d.ed().undo_depth());
             if ui.add_enabled(u > 0, egui::Button::new("Undo")).clicked() {
@@ -1550,6 +1561,7 @@ impl eframe::App for App {
         self.new_map_ui(&ctx);
         self.minimap_ui(&ctx);
         self.settings_ui(&ctx);
+        self.playtest_ui(&ctx);
         self.problems_save_dialog(&ctx);
         self.autofill_ui(&ctx);
         self.autosave_dialog(&ctx);

@@ -187,6 +187,20 @@ impl App {
         }
     }
 
+    /// The findings belong to the current map and server data and no check is running.
+    pub fn problems_fresh(&self) -> bool {
+        let Some(d) = &self.doc else { return false };
+        let skey = d.sess.sessions.get(&d.id).and_then(|s| s.server.as_ref()).map(|w| w.version);
+        self.problems.rx.is_none() && self.problems.checked_ver == Some(d.ver) && self.problems.checked_server_key == skey && !self.problems.force
+    }
+
+    /// Makes the next tick start a check when the findings are stale.
+    pub fn problems_want_fresh(&mut self) {
+        if !self.problems_fresh() {
+            self.problems.force = true;
+        }
+    }
+
     /// Save As entry point: proceeds at once when the map has no errors, otherwise asks.
     pub fn action_save_as(&mut self) {
         if self.doc.is_none() {

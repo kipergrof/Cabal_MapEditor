@@ -20,6 +20,8 @@ mod fx_selftest;
 mod water_selftest;
 #[path = "scatter_selftest.rs"]
 mod scatter_selftest;
+#[path = "playtest_selftest.rs"]
+mod playtest_selftest;
 
 pub struct SelfTest {
     shot_i_ms: usize,
@@ -49,12 +51,15 @@ pub struct SelfTest {
     /// the map the test was started with (reopened for the panel checks: the generated test map has few textures)
     src: PathBuf,
     sc: scatter_selftest::State,
+    playtest_before: Option<(bool, bool, (usize, usize))>,
+    playtest_saved: Option<PathBuf>,
+    playtest_auto: Option<(u64, Option<(u64, u64, u128)>)>,
 }
 
 impl SelfTest {
     pub fn new(out: PathBuf, shots: Vec<crate::Shot>, bench: bool, src: PathBuf) -> SelfTest {
         let step = if shots.is_empty() && !bench { 0 } else { 100 };
-        SelfTest { shot_i_ms: 0, out, step, autofill_before: None, wait: 0, fails: Vec::new(), t0: Instant::now(), cell: (128, 128), eid: 0, link_rx: None, export_rx: None, bake_before: None, bake_depth: 0, shots, shot_i: 0, bench, bench_stage: 0, phase_frames: 0, quiet: 0, phase_t: Instant::now(), acc: (0, 0.0, 0.0, 0.0, Instant::now()), bench_lines: Vec::new(), floor_probe: None, src, sc: Default::default() }
+        SelfTest { shot_i_ms: 0, out, step, autofill_before: None, wait: 0, fails: Vec::new(), t0: Instant::now(), cell: (128, 128), eid: 0, link_rx: None, export_rx: None, bake_before: None, bake_depth: 0, shots, shot_i: 0, bench, bench_stage: 0, phase_frames: 0, quiet: 0, phase_t: Instant::now(), acc: (0, 0.0, 0.0, 0.0, Instant::now()), bench_lines: Vec::new(), floor_probe: None, src, sc: Default::default(), playtest_before: None, playtest_saved: None, playtest_auto: None }
     }
 }
 
@@ -871,7 +876,8 @@ impl App {
             400..=404 => self.walk_selftest(ctx),
             500..=599 => self.fx_selftest(ctx),
             800..=899 => self.water_selftest(ctx),
-            900..=999 => self.scatter_selftest(ctx),
+            900..=949 => self.scatter_selftest(ctx),
+            950..=959 => self.playtest_selftest(ctx),
             600 => {
                 // .map import: export the generated map (async, answered by the main loop), then open the .map
                 let dir = self.st().out.join("import_map");

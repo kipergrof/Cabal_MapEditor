@@ -48,6 +48,7 @@ Precedence (highest first): command-line flags, environment variables, config fi
 | `serpent_data_dir` | `CABAL_SERPENT_DATA` | `--serpent-data` | `Data` folder of the original editor's workspace; enables "Export to Serpent workspace" (hidden when unset) |
 | `map_texture_dir` | `CABAL_MAP_TEXTURES` | `--textures` | Original editor texture library; lets `.map` export reuse existing texture files |
 | `map_samples_dir` | `CABAL_MAP_SAMPLES` | `--samples` | Folder of original `.map` files; supplies per-texture parameters for `.map` export |
+| `test_command` (table), `allow_mcp_test_run` | | | "Test in game" command and the switch for `map_playtest`; config file / Settings only, see "Test in game" |
 | `autosave_minutes` | `CABAL_MAP_AUTOSAVE_MINUTES` | | Minutes between recovery copies of unsaved changes (default 2, `0` = off); also in File > Settings |
 | `protected_dirs` | `CABAL_MAP_PROTECTED` (`;`-separated) | `--protect` (repeatable) | Extra folders that are never written to |
 
@@ -129,7 +130,7 @@ The left panel's **Lighting** switch selects the viewport look: **Editor (flat, 
 
 ## Walk mode
 
-**Tools > Walk mode** (toolbar "Walk", hotkey **F8**) puts a marker on the map and walks it through a third-person camera, to check paths, chokepoints and sight lines without starting the game. The marker is a wire cylinder (default 170 units tall, collision half-width 25 units) and walks only on walkable cells (attribute bit 0x01 clear; the map edge is a wall) and follows the terrain height.
+**Tools > Walk mode** (toolbar "Walk mode", hotkey **F8**) puts a marker on the map and walks it through a third-person camera, to check paths, chokepoints and sight lines without starting the game. The marker is a wire cylinder (default 170 units tall, collision half-width 25 units) and walks only on walkable cells (attribute bit 0x01 clear; the map edge is a wall) and follows the terrain height.
 
 | Input | Action |
 |---|---|
@@ -144,6 +145,30 @@ Editing tools are off while walking (the tool buttons are disabled and the brush
 **Camera and speed** (menu button in the walk row, one `WalkSettings` struct in `cabal_map::walk_cam`): zoom distance 400..3500 units, camera elevation 8..80 degrees, look-at height 120 units above the feet, walking speed 450 units/s. These are editor defaults for a typical third-person MMO view. **They were not measured from the game client** and may differ from it; adjust them in the panel. Movement is distance based (speed times frame time, cut into short collision substeps), so the walking speed does not depend on the frame rate.
 
 MCP `map_path` (`from`, `to` cells, optional `max_cells`) runs the same search headless: `reachable`, `steps`, `length` in world units, the cell list (capped, `truncated` flag) or the reason it failed (`start_blocked`, `target_blocked`, `out_of_map`, `no_route` with the number of cells reachable from the start). Library: `cabal_map::walk` (`find_path`, `step`, `follow`), `cabal_map::walk_cam`.
+
+## Test in game
+
+**Tools > Test in game** (toolbar "Test", hotkey **F5**) writes the current map and runs a command you configured, so a script can put the map into a game or server of your own. It is a run, not a save: the document stays unsaved and its autosave copies stay.
+
+Configure it under **File > Settings > Test command** (or the `[test_command]` table of the config file). It is empty by default and the button is disabled with a hint until a program is set.
+
+    [test_command]
+    program = "C:/Tools/run_playtest.bat"
+    args = ["{map}", "--world", "{world}", "--cell={cell_x},{cell_z}", "{server_dir}"]
+    work_dir = ""        # empty = <workspace>/playtest
+    timeout_secs = 0     # 0 = no limit
+
+What happens on a click:
+
+1. The map check runs. Errors stop the run with **Run anyway / Show problems / Cancel**; warnings do not.
+2. `<workspace>/playtest/world_NN.mcl` is written, the synced server walk map `worldN-tmap.bin` next to it when the server Data folder has `Data_World/worldN-tmap.bin` as its base, and the pending server spawn/NPC/warp edits (the changed files only, `Data_World/...` layout, like `server_save`) into `playtest/server_data`. The server edits stay pending and the loaded data is never written.
+3. The program is started directly with the argument list (no shell, so spaces and special characters in a path cannot change the command). Output (stdout and stderr) appears live in the **Test in game** panel: the last 500 lines are kept, each cut at 2000 bytes, with elapsed time and the exit code. **Stop** ends only that program and everything it started (a Windows job object). One run at a time; a new run replaces the old output.
+
+Placeholders are replaced inside a single argument (and the working folder): `{map}`, `{tmap}`, `{server_dir}`, `{world}`, `{cell_x}`, `{cell_z}`, `{workspace}`; `{{` and `}}` are literal braces. A placeholder with no value (no base tmap, map not named `world_NN.mcl`, no walkable cell) is an error shown before anything starts. The start cell is the walk-mode marker, else the selected entity or server item, else the 3D camera target, moved to the nearest walkable cell. `{server_dir}` always exists; it holds only the changed server files (empty without edits).
+
+`.bat`/`.cmd` scripts run through `cmd.exe`, which re-reads the command line: an argument containing one of `& | < > ^ % ! "` (for example a map folder with `&` in its name) is refused with a message instead of being started with a changed command. Spaces are fine. Use an `.exe`, PowerShell or Python script when paths may contain those characters. A run requested in the middle of a brush stroke or drag waits until it ends.
+
+Safety: only you can set the command (Settings or the config file). There is no MCP tool and no environment variable that sets or changes it. The MCP tool `map_playtest` (`action`: `start`, `status`, `stop`) exists only when you tick **Let the MCP link start the test command** (`allow_mcp_test_run = true`, off by default); it runs the command you configured, refuses a map with errors and cannot change anything else. Example script (name is yours): `run_playtest.bat` copying `%1` into your test setup and launching it.
 
 ## Server spawns, NPCs and warps
 
@@ -384,6 +409,7 @@ All tools take an optional `map` (session id from `map_open`, default: the last 
 | `map_export_minimap` | Render the map top-down and write `<out_dir>/UI/Map/<world>_Max.dds` (+ PNG preview); returns the paths and a small preview image. Options: `world`, `preset` (`match-originals`, `plain`), `format` (`dxt3`, `dxt1`, `argb`), `size`, `mips`, `objects`, `water`, `data_dir`, `overwrite` |
 | `patterns_style`, `patterns_similar`, `patterns_score` | Learned style of a map folder (`maps_dir`, default the Data folder; `only`, `exclude`, `refresh`): short profile or `detail`, `open_map` adds the open map; similar places to a `rect` of the open map; style score of the open map (unsaved edits included) per aspect with findings and copy guard, or of a `rect`. Read-only |
 | `model_describe`, `models_find_style`, `style_themes`, `map_colour_scheme`, `map_misfits` | Model style: role, themes and colours of a model; find models by theme / role / colour / fit; list themes; colour scheme of a map or area (open map or `map_name`, `rect` / `block`); placed models that do not fit their area. See `docs/style.md` |
+| `map_playtest` | Attached only, and only when the user enabled `allow_mcp_test_run`: start / status / stop of the configured test command. It cannot set the command |
 | `spawns_list` | Server spawn rectangles of the map's world (species level/HP from `Mobs.scp`) plus blocked-cell / outside-map issues; needs `server_data_dir`, world from the map file name or `world` |
 | `spawn_add`, `spawn_update`, `spawn_delete` | Add, change or delete a server spawn (index from `spawns_list`); in memory until `server_save` |
 | `npcs_list`, `npc_move` | Server NPC rows with gate destinations (not the `.mcl` markers of `map_list_npcs`); move one to a cell |

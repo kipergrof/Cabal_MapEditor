@@ -187,6 +187,15 @@ fn summary(sess: &Session, what: &str, i: usize) -> String {
 
 /// Writes the changed server files under `out_dir` (default `<workspace>/server_data`); never into the loaded folder.
 fn save(s: &mut Sessions, a: &A) -> ToolResult {
+    save_with(s, a, true)
+}
+
+/// `server_save` into `out`, but the edits stay pending (playtest copies are not a save).
+pub fn save_pending(s: &mut Sessions, out: &Path) -> ToolResult {
+    save_with(s, &A(&json!({"out_dir": out.to_string_lossy()})), false)
+}
+
+fn save_with(s: &mut Sessions, a: &A, commit: bool) -> ToolResult {
     let out = match a.str("out_dir") {
         Some(p) if Path::new(p).is_absolute() => PathBuf::from(p),
         Some(p) => s.cfg.workspace.join(p),
@@ -209,7 +218,8 @@ fn save(s: &mut Sessions, a: &A) -> ToolResult {
             }
         }
     }
-    let written = sess.server.as_mut().unwrap().save_changed(&out)?;
+    let w = sess.server.as_mut().unwrap();
+    let written = if commit { w.save_changed(&out)? } else { w.write_changed(&out)? };
     let list: Vec<String> = written.iter().map(|p| p.display().to_string()).collect();
     Ok(vec![Out::Text(format!("saved {} file(s):\n{}\n(Warp.scp is shared by all worlds)", list.len(), list.join("\n")))])
 }

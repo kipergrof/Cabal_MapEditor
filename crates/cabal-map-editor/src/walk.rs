@@ -303,7 +303,7 @@ impl App {
     }
 
     pub fn walk_toolbar(&mut self, ui: &mut egui::Ui) {
-        let r = ui.add_enabled_ui(self.doc.is_some(), |ui| ui.selectable_label(self.walk.active, "Walk")).inner;
+        let r = ui.add_enabled_ui(self.doc.is_some(), |ui| ui.selectable_label(self.walk.active, "Walk mode")).inner;
         if r.on_hover_text("Walk mode (F8): editing tools are off, click to walk, WASD, right-drag turns, wheel zooms, Esc leaves").clicked() {
             self.walk_toggle();
         }
