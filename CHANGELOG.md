@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.3.0
+
 - Fix (#19): a model can be click-selected while the camera is inside its bounding box (large buildings, walls, rocks). The triangles decide; a box with no loaded mesh only wins when nothing else, terrain included, is hit. Self-test checks it on the biggest loaded model.
 - Fix (#22): `--self-test` effect and animation pixel checks no longer fail on maps whose first effect is a dark glow in a black void or whose first animated model only turns over by itself: the effect is the brightest sizeable stand-in, the animated model is picked by shape change over its clip, and both are compared in the middle of the frame where the camera frames them.
 - Water (#18): the 3D surface is one indexed grid over the tile union (shared vertices, no cracks or double blend at tile borders); blended models above the water plane are drawn after the water so their depth writes no longer punch dark holes into it, models below it before; the minimap tints every water pixel once (no darker line where rectangles meet). Self-test steps 800..: seam smoothness across a tile border (skipped on maps without water).
