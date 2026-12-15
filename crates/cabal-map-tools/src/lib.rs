@@ -30,6 +30,10 @@ pub mod texpaint;
 mod scatter_tool;
 pub mod terrain_gen;
 pub mod heatmap;
+pub mod compare;
+pub mod prefabs;
+pub mod sound_zones;
+mod path_tool;
 mod walk_tool;
 mod patterns_tool;
 pub mod spawn_brush;
@@ -132,7 +136,7 @@ pub fn json_to_result(v: &Value) -> ToolResult {
 
 /// Tools that change the document (the GUI refuses them while "Allow AI edits" is off).
 pub fn is_edit_tool(name: &str) -> bool {
-    if style_tools::OWNS.contains(&name) || server::READ_ONLY.contains(&name) || environment::READ_ONLY.contains(&name) || minimap::READ_ONLY.contains(&name) || texpaint::READ_ONLY.contains(&name) || patterns_tool::READ_ONLY.contains(&name) || heatmap::READ_ONLY.contains(&name) {
+    if style_tools::OWNS.contains(&name) || server::READ_ONLY.contains(&name) || environment::READ_ONLY.contains(&name) || minimap::READ_ONLY.contains(&name) || texpaint::READ_ONLY.contains(&name) || patterns_tool::READ_ONLY.contains(&name) || heatmap::READ_ONLY.contains(&name) || compare::READ_ONLY.contains(&name) || sound_zones::READ_ONLY.contains(&name) || prefabs::READ_ONLY.contains(&name) {
         return false;
     }
     !matches!(
@@ -349,6 +353,18 @@ impl Sessions {
         }
         if spawn_brush::OWNS.contains(&name) {
             return spawn_brush::call(self, name, &a);
+        }
+        if compare::OWNS.contains(&name) {
+            return compare::call(self, name, &a);
+        }
+        if prefabs::OWNS.contains(&name) {
+            return prefabs::call(self, name, &a);
+        }
+        if sound_zones::OWNS.contains(&name) {
+            return sound_zones::call(self, name, &a);
+        }
+        if path_tool::OWNS.contains(&name) {
+            return path_tool::call(self, name, &a);
         }
         if name == "map_view" {
             server::preload_overlays(self, &a);
@@ -1018,6 +1034,10 @@ pub fn tool_defs(attached: bool) -> Vec<Value> {
     v.extend(terrain_gen::tool_defs());
     v.extend(heatmap::tool_defs());
     v.extend(spawn_brush::tool_defs());
+    v.extend(compare::tool_defs());
+    v.extend(prefabs::tool_defs());
+    v.extend(sound_zones::tool_defs());
+    v.extend(path_tool::tool_defs());
     if attached {
         for t in v.iter_mut() {
             if t["name"] == "map_view" {
