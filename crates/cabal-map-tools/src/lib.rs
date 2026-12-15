@@ -38,6 +38,7 @@ mod walk_tool;
 mod patterns_tool;
 pub mod spawn_brush;
 pub mod generation_brief;
+pub mod critique;
 
 const MAX_VIEW: u32 = 1280;
 
@@ -137,7 +138,7 @@ pub fn json_to_result(v: &Value) -> ToolResult {
 
 /// Tools that change the document (the GUI refuses them while "Allow AI edits" is off).
 pub fn is_edit_tool(name: &str) -> bool {
-    if style_tools::OWNS.contains(&name) || server::READ_ONLY.contains(&name) || environment::READ_ONLY.contains(&name) || minimap::READ_ONLY.contains(&name) || texpaint::READ_ONLY.contains(&name) || patterns_tool::READ_ONLY.contains(&name) || heatmap::READ_ONLY.contains(&name) || compare::READ_ONLY.contains(&name) || sound_zones::READ_ONLY.contains(&name) || prefabs::READ_ONLY.contains(&name) || generation_brief::READ_ONLY.contains(&name) {
+    if style_tools::OWNS.contains(&name) || server::READ_ONLY.contains(&name) || environment::READ_ONLY.contains(&name) || minimap::READ_ONLY.contains(&name) || texpaint::READ_ONLY.contains(&name) || patterns_tool::READ_ONLY.contains(&name) || heatmap::READ_ONLY.contains(&name) || compare::READ_ONLY.contains(&name) || sound_zones::READ_ONLY.contains(&name) || prefabs::READ_ONLY.contains(&name) || generation_brief::READ_ONLY.contains(&name) || critique::READ_ONLY.contains(&name) {
         return false;
     }
     !matches!(
@@ -358,6 +359,9 @@ impl Sessions {
         }
         if generation_brief::OWNS.contains(&name) {
             return generation_brief::call(self, name, &a);
+        }
+        if critique::OWNS.contains(&name) {
+            return critique::call(self, name, &a);
         }
         if terrain_gen::OWNS.contains(&name) {
             return terrain_gen::call(self, name, &a);
@@ -1046,6 +1050,7 @@ pub fn tool_defs(attached: bool) -> Vec<Value> {
     v.extend(scatter_tool::tool_defs());
     v.extend(patterns_tool::tool_defs());
     v.extend(generation_brief::tool_defs());
+    v.extend(critique::tool_defs());
     v.extend(terrain_gen::tool_defs());
     v.extend(heatmap::tool_defs());
     v.extend(spawn_brush::tool_defs());

@@ -8,7 +8,9 @@ use cabal_patterns::merged::MergedProfile;
 use cabal_terraingen::plan::RidgeSpec;
 use cabal_terraingen::{OpenArea, PathSpec, Plan, Region, Shape};
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use super::critique::{self, Habit};
 
 pub const OWNS: [&str; 1] = ["map_generation_brief"];
 pub const READ_ONLY: [&str; 1] = ["map_generation_brief"];
@@ -319,13 +321,20 @@ pub struct Brief {
     pub data: Value,
 }
 
-/// `scale_max`: p90 instance scale of the learned maps (real maps scale most models up, ~1.7x).
-fn palette(ms: &[&(String, u32, f32)], scale_max: f32) -> Value {
+/// Scale per model from its habit (p10..p90 on the real maps); `scale_max` (p90 of all models) when it has none.
+fn palette(ms: &[&(String, u32, f32)], habits: &BTreeMap<String, Habit>, scale_max: f32) -> Value {
     // weight ~ sqrt(instances): common models dominate without drowning the rare ones (real maps use ~150 models)
-    Value::Array(ms.iter().map(|(m, n, _)| json!({"model": m, "weight": ((*n as f32).sqrt() * 10.0).round() / 10.0, "scale": [1.0, scale_max]})).collect())
+    Value::Array(
+        ms.iter()
+            .map(|(m, n, _)| {
+                let sc = habits.get(&critique::norm(m)).filter(|h| h.count >= critique::MIN_REAL).map_or([1.0, scale_max], |h| h.scale);
+                json!({"model": m, "weight": ((*n as f32).sqrt() * 10.0).round() / 10.0, "scale": sc})
+            })
+            .collect(),
+    )
 }
 
-pub fn brief(lib: &Library, style: &str, donor: Option<&Path>, seed: u64, regions: Option<usize>) -> Result<Brief, String> {
+pub fn brief(lib: &Library, habits: &BTreeMap<String, Habit>, style: &str, donor: Option<&Path>, seed: u64, regions: Option<usize>) -> Result<Brief, String> {
     let m = &lib.merged;
     let walk_share = r50(m, "walk.walkable_share", 0.5);
     // the rim band: distance from the map edge to the first walkable cell
@@ -340,8 +349,11 @@ pub fn brief(lib: &Library, style: &str, donor: Option<&Path>, seed: u64, region
         Some(d) => donor_models(d)?,
         None => Vec::new(),
     };
-    let cover: Vec<&(String, u32, f32)> = models.iter().filter(|x| x.2 >= NON_BLOCKING).take(30).collect();
-    let solid: Vec<&(String, u32, f32)> = models.iter().filter(|x| x.2 < NON_BLOCKING).take(30).collect();
+    // pieces the real maps build with (chains, grid-turned) go to kits and paths, never to a scatter
+    let built = |x: &&(String, u32, f32)| habits.get(&critique::norm(&x.0)).is_some_and(critique::is_built);
+    let built_models: Vec<&(String, u32, f32)> = models.iter().filter(built).collect();
+    let cover: Vec<&(String, u32, f32)> = models.iter().filter(|x| x.2 >= NON_BLOCKING && !built(x)).take(30).collect();
+    let solid: Vec<&(String, u32, f32)> = models.iter().filter(|x| x.2 < NON_BLOCKING && !built(x)).take(30).collect();
     let (landmarks, kits) = pois(lib);
     let landmarks: Vec<_> = landmarks.into_iter().take(10).collect();
     let kits: Vec<_> = kits.into_iter().take(8).collect();
@@ -414,8 +426,11 @@ pub fn brief(lib: &Library, style: &str, donor: Option<&Path>, seed: u64, region
         s += "No donor map given: pass donor_map (a real map of the style) to get the palettes; or models_find_style.\n";
     } else {
         s += &format!("Palettes from the donor map ({} models; weight ~ sqrt of its uses there):\n", models.len());
-        s += &format!("  ground_cover (on walkable cells >= {:.0}% of the time, never blocks) = {}\n", NON_BLOCKING * 100.0, palette(&cover, scale_max));
-        s += &format!("  solid (blocks) = {}\n", palette(&solid, scale_max));
+        s += &format!("  ground_cover (on walkable cells >= {:.0}% of the time, never blocks) = {}\n", NON_BLOCKING * 100.0, palette(&cover, habits, scale_max));
+        s += &format!("  solid (blocks) = {}\n", palette(&solid, habits, scale_max));
+        if !built_models.is_empty() {
+            s += &format!("  built pieces, NEVER in a scatter (the real maps put them in chains or turn them on a 90-degree grid: walls, fences, buildings; use kits or map_place_path with align): {}\n", built_models.iter().map(|x| x.0.as_str()).collect::<Vec<_>>().join(", "));
+        }
     }
     s += &format!("1. Floor clumps: region cells [0,0,255,255], palette solid, masks {{skip_blocked:true}}, cluster {{spacing:{clump_spacing:.0}, radius:250}}, density {clump_density:.2}.\n");
     s += &format!("2. Ridge and rim feet: region cells [0,0,255,255], palette solid, masks {{skip_walkable:true, path_distance:[0,200]}}, density {foot_density:.2} (= {:.1} per 100 cells of the foot band, ~{foot_cells:.0} cells).\n", band(m, "wall_foot"));
@@ -433,7 +448,7 @@ pub fn brief(lib: &Library, style: &str, donor: Option<&Path>, seed: u64, region
     s += "3. map_validate + map_view overlays=blocked\n";
     s += "4. border (styles without mountains), points of interest, then the four scatter passes, then map_autofill_blocked\n";
     s += "5. map_bake_shadows; map_save\n";
-    s += &format!("6. patterns_score: read the findings, not the number. Learned from {} map(s), every range is narrow (a single map gives p10 = p90) and even a real map of the style scores low; fix the findings that point the same way several times.\n", m.maps.len());
+    s += &format!("6. map_critique (every object against the placement habits of the real maps) and patterns_score: read the findings, not the number. Learned from {} map(s), every range is narrow (a single map gives p10 = p90) and even a real map of the style scores low; fix the findings that point the same way several times.\n", m.maps.len());
 
     let data = json!({
         "learned_maps": m.maps,
@@ -444,7 +459,8 @@ pub fn brief(lib: &Library, style: &str, donor: Option<&Path>, seed: u64, region
         "settings": settings,
         "region_centres": lay.centres,
         "border": {"objects": bd.objects, "rising_terrain": bd.rising, "water": bd.water, "drop": bd.drop, "mountains": bd.mountains, "rim_line": rl},
-        "palettes": {"ground_cover": palette(&cover, scale_max), "solid": palette(&solid, scale_max)},
+        "palettes": {"ground_cover": palette(&cover, habits, scale_max), "solid": palette(&solid, habits, scale_max)},
+        "built_models": built_models.iter().map(|x| x.0.clone()).collect::<Vec<_>>(),
         "scatter": {
             "floor_clumps": {"density": clump_density, "cluster": {"spacing": clump_spacing, "radius": 250.0}},
             "feet": {"density": foot_density, "path_distance": [0.0, 200.0]},
@@ -479,7 +495,8 @@ pub(crate) fn call(s: &mut Sessions, _name: &str, a: &A) -> ToolResult {
     });
     let seed = a.u("seed")?.unwrap_or(1) as u64;
     let regions = a.u("regions")?;
-    let b = brief(&lib, &style, donor.as_deref(), seed, regions)?;
+    let habits = critique::habits_of(&lib, "")?;
+    let b = brief(&lib, &habits, &style, donor.as_deref(), seed, regions)?;
     let mut out = vec![Out::Text(b.text)];
     if a.bool("json", false) {
         out.push(Out::Structured(b.data));
