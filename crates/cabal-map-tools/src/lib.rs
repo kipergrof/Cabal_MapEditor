@@ -231,20 +231,30 @@ fn rep(sess: &Session, r: Report) -> ToolResult {
 
 /// Lexical normalisation (resolves . and ..); parent is canonicalised when it exists so symlinks cannot hide a target.
 fn normalize(p: &Path) -> PathBuf {
+    // Try full canonicalize first (resolves symlinks, UNC prefixes, 8.3 names).
+    if let Ok(c) = std::fs::canonicalize(p) {
+        return c;
+    }
     let abs = std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf());
     let mut out = PathBuf::new();
     for c in abs.components() {
         match c {
-            Component::ParentDir => {
-                out.pop();
-            }
+            Component::ParentDir => { out.pop(); }
             Component::CurDir => {}
             c => out.push(c.as_os_str()),
         }
     }
-    if let (Some(parent), Some(name)) = (out.parent(), out.file_name()) {
-        if let Ok(cp) = std::fs::canonicalize(parent) {
-            return cp.join(name);
+    // Canonicalize the longest existing prefix so the result uses the real
+    // on-disk casing/UNC form even when the final component does not exist yet.
+    let mut best = out.clone();
+    loop {
+        if let Ok(c) = std::fs::canonicalize(&best) {
+            let suffix = out.strip_prefix(&best).unwrap_or(Path::new(""));
+            return c.join(suffix);
+        }
+        match best.parent() {
+            Some(p) if p != best => best = p.to_path_buf(),
+            _ => break,
         }
     }
     out

@@ -436,7 +436,7 @@ pub fn bake(hf: &HeightField, scene: &Scene, p: &BakeParams, rect: TexelRect, ct
 
 /// Separable box blur (two passes approximate a smooth kernel); `radius` is the total radius in texels.
 fn box_blur(a: &mut [f32], w: usize, h: usize, radius: f32) {
-    let rr = radius / 1.4142;
+    let rr = radius / std::f32::consts::SQRT_2;
     let (r, f) = (rr.floor() as isize, rr - rr.floor());
     let mut tmp = vec![0.0f32; a.len()];
     for _ in 0..2 {
