@@ -1,0 +1,15 @@
+[package]
+name = "cabal-style"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "Model colours, roles, themes and map colour schemes for CABAL Online maps (no GUI)"
+
+[dependencies]
+cabal-ebm = { path = "../cabal-ebm" }
+cabal-map = { path = "../cabal-map" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+png = "0.17"

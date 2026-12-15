@@ -52,6 +52,7 @@ struct QKey {
     favs: u32,
     recent: u32,
     map: u64,
+    style: u64,
 }
 
 pub struct Browser {
@@ -68,7 +69,7 @@ pub struct Browser {
     kind: KindSel,
     size: Option<SizeClass>,
     hide_broken: bool,
-    filtered: Vec<usize>,
+    pub filtered: Vec<usize>,
     qkey: Option<QKey>,
     children: BTreeMap<String, Vec<(String, String, usize)>>,
     pub thumbs: Option<Thumbs>,
@@ -100,6 +101,7 @@ pub struct Browser {
     pub grid_wants: bool,
     /// Rows the grid stacked below each other last frame, and how many its height has room for (browser test).
     pub grid_stacked: (usize, usize),
+    pub style: crate::browser_style::StyleUi,
 }
 
 impl Default for Browser {
@@ -151,6 +153,7 @@ impl Browser {
             btest: None,
             grid_wants: true,
             grid_stacked: (0, 0),
+            style: Default::default(),
         }
     }
 
@@ -238,7 +241,7 @@ impl Browser {
     }
 
     fn refilter(&mut self) {
-        let key = QKey { text: self.text.clone(), folder: self.folder.clone(), source: self.source, kind: self.kind, size: self.size, hide: self.hide_broken, index_gen: self.index_gen, favs: self.favs_ver, recent: self.recent_ver, map: self.used_ver };
+        let key = QKey { text: self.text.clone(), folder: self.folder.clone(), source: self.source, kind: self.kind, size: self.size, hide: self.hide_broken, index_gen: self.index_gen, favs: self.favs_ver, recent: self.recent_ver, map: self.used_ver, style: self.style.key() };
         if self.qkey.as_ref() == Some(&key) {
             return;
         }
@@ -266,6 +269,7 @@ impl Browser {
             let pos = |i: &usize| self.recent.iter().position(|r| r.eq_ignore_ascii_case(&idx.entries[*i].rel)).unwrap_or(usize::MAX);
             f.sort_by_key(pos);
         }
+        self.style.apply(&idx, &mut f);
         self.filtered = f;
         self.qkey = Some(key);
     }
@@ -309,6 +313,10 @@ impl Browser {
                 }
             });
             ui.checkbox(&mut self.hide_broken, "hide unusable");
+            self.style.ui(ui);
+            if let Some(idx) = self.index.clone() {
+                self.brush_queue.extend(self.style.results_button(ui, &idx, &self.filtered));
+            }
             ui.separator();
             let n = self.index.as_ref().map_or(0, |i| i.entries.len());
             match &self.scan {
@@ -455,11 +463,13 @@ impl Browser {
                 _ => None,
             });
             let in_map = self.used.contains(&e.lower);
+            let sdb = self.style.db.clone();
             resp.on_hover_ui(|ui| {
                 if let Some(id) = thumb_id {
                     ui.image(egui::load::SizedTexture::new(id, vec2(256.0, 256.0)));
                 }
                 ui.strong(&rel);
+                crate::browser_style::chips(ui, sdb.as_deref(), &rel);
                 ui.label(format!("{kind}, {} triangles, {:.0} x {:.0} x {:.0} units ({:?}), {:.0} KB", e.tris, x[0], x[1], x[2], mtime_note, size as f64 / 1024.0));
                 if in_map {
                     ui.label("used in this map");
@@ -625,6 +635,7 @@ impl App {
                 self.browser.used = d.stuff_names.iter().map(|n| n.replace('/', "\\").to_lowercase()).collect();
             }
         }
+        self.browser_style_sync(ctx);
         let Some(dir) = self.browser.data_dir.clone() else { return };
         if self.browser.index.is_none() {
             return;
@@ -760,6 +771,9 @@ impl App {
         use cabal_map_tools::Out;
         let names: Vec<String> = self.doc.as_ref().map(|d| d.stuff_names.clone()).unwrap_or_default();
         let dir = self.browser_data_dir();
+        if cabal_map_tools::style_tools::OWNS.contains(&tool) {
+            return cabal_map_tools::style_tools::call(tool, args, dir, self.doc.as_ref().map(|d| (d.name.as_str(), d.mcl())));
+        }
         if tool == "model_thumbnail" {
             let rel = args.get("path").and_then(|v| v.as_str()).ok_or("missing 'path'")?;
             let px = args.get("size").and_then(|v| v.as_u64()).map_or(256, |v| v as u32);

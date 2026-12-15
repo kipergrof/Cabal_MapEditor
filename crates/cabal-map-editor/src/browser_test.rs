@@ -26,14 +26,14 @@ impl Args {
 }
 
 pub struct BTest {
-    args: Args,
-    stage: u32,
+    pub(crate) args: Args,
+    pub(crate) stage: u32,
     t0: Instant,
-    t_stage: Instant,
+    pub(crate) t_stage: Instant,
     picks: Vec<Entry>,
     bench: Vec<Entry>,
     fails: Vec<String>,
-    wait: u32,
+    pub(crate) wait: u32,
     lines: Vec<String>,
     placed_rel: String,
     counts: (usize, usize, usize),
@@ -73,18 +73,18 @@ fn half(px: &[u8], n: usize) -> Vec<u8> {
 }
 
 impl App {
-    fn bt(&mut self) -> &mut BTest {
+    pub(crate) fn bt(&mut self) -> &mut BTest {
         self.browser.btest.as_mut().unwrap()
     }
 
-    fn bt_check(&mut self, ok: bool, what: &str) {
+    pub(crate) fn bt_check(&mut self, ok: bool, what: &str) {
         println!("browser-test: {} {}", if ok { "ok  " } else { "FAIL" }, what);
         if !ok {
             self.bt().fails.push(what.to_string());
         }
     }
 
-    fn bt_note(&mut self, what: String) {
+    pub(crate) fn bt_note(&mut self, what: String) {
         println!("browser-test: info {what}");
         self.bt().lines.push(what);
     }
@@ -246,7 +246,7 @@ impl App {
             4 => {
                 if self.doc.is_none() {
                     self.browser.grid_wants = true;
-                    self.bt().stage = 99;
+                    self.bt().stage = 20;
                     return;
                 }
                 self.browser.grid_wants = true;
@@ -297,9 +297,10 @@ impl App {
                     let path = out.join(format!("panel_{tag}_placed.png"));
                     let ok = std::fs::write(&path, &p).is_ok();
                     self.bt_check(ok, &format!("panel + placed entity screenshot {}", path.display()));
-                    self.bt().stage = 99;
+                    self.bt().stage = 20;
                 }
             }
+            20..=29 => self.bt_style_stage(ctx),
             _ => self.bt_finish(),
         }
     }

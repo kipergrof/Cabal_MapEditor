@@ -17,6 +17,7 @@ cabal-map-bake = { path = "../cabal-map-bake" }
 cabal-map = { path = "../cabal-map" }
 cabal-server-data = { path = "../cabal-server-data" }
 cabal-map-tools = { path = "../cabal-map-tools" }
+cabal-style = { path = "../cabal-style" }
 cabal-minimap = { path = "../cabal-minimap" }
 eframe = { version = "0.38.0", default-features = false, features = ["wgpu", "default_fonts"] }
 image = { version = "0.25.10", default-features = false, features = ["png"] }

@@ -6,6 +6,7 @@ mod bake_ui;
 mod autofill_ui;
 mod brush;
 mod browser;
+mod browser_style;
 mod browser_test;
 mod clipboard;
 mod canvas;

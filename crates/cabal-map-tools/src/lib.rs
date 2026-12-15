@@ -25,6 +25,7 @@ pub mod modeldb;
 pub mod new_map;
 mod recover;
 pub mod settings;
+pub mod style_tools;
 pub mod texpaint;
 mod scatter_tool;
 mod walk_tool;
@@ -127,7 +128,7 @@ pub fn json_to_result(v: &Value) -> ToolResult {
 
 /// Tools that change the document (the GUI refuses them while "Allow AI edits" is off).
 pub fn is_edit_tool(name: &str) -> bool {
-    if server::READ_ONLY.contains(&name) || environment::READ_ONLY.contains(&name) || minimap::READ_ONLY.contains(&name) || texpaint::READ_ONLY.contains(&name) {
+    if style_tools::OWNS.contains(&name) || server::READ_ONLY.contains(&name) || environment::READ_ONLY.contains(&name) || minimap::READ_ONLY.contains(&name) || texpaint::READ_ONLY.contains(&name) {
         return false;
     }
     !matches!(
@@ -297,6 +298,12 @@ impl Sessions {
 
     fn call(&mut self, name: &str, args: &Value) -> ToolResult {
         let a = A(args);
+        if style_tools::OWNS.contains(&name) {
+            let sess = a.str("map").and_then(|m| self.sessions.get(m)).or_else(|| self.last.as_ref().and_then(|l| self.sessions.get(l)));
+            let dir = sess.and_then(|s| s.ed.data_dir.clone()).or_else(|| self.cfg.data_dir.clone());
+            let stem = sess.map(|s| s.source.file_stem().map_or(String::new(), |x| x.to_string_lossy().to_string()));
+            return style_tools::call(name, args, dir, sess.zip(stem.as_deref()).map(|(s, n)| (n, &s.ed.mcl)));
+        }
         if modeldb::is_model_tool(name) {
             let sess = a.str("map").and_then(|m| self.sessions.get(m)).or_else(|| self.last.as_ref().and_then(|l| self.sessions.get(l)));
             let dir = sess.and_then(|s| s.ed.data_dir.clone()).or_else(|| self.cfg.data_dir.clone());
@@ -985,6 +992,7 @@ pub fn tool_defs(attached: bool) -> Vec<Value> {
     ];
     v.extend(server::tool_defs());
     v.extend(modeldb::tool_defs());
+    v.extend(style_tools::tool_defs());
     v.extend(group_tools::tool_defs());
     v.extend(environment::tool_defs());
     v.extend(minimap::tool_defs());

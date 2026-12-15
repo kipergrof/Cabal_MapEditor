@@ -224,6 +224,7 @@ dependencies = [
  "cabal-map-tools",
  "cabal-minimap",
  "cabal-server-data",
+ "cabal-style",
  "serde_json",
 ]
 
@@ -238,6 +239,7 @@ dependencies = [
  "cabal-map-tools",
  "cabal-minimap",
  "cabal-server-data",
+ "cabal-style",
  "eframe",
  "image",
  "rfd",
@@ -255,6 +257,7 @@ dependencies = [
  "cabal-mapfile",
  "cabal-minimap",
  "cabal-server-data",
+ "cabal-style",
  "dirs",
  "png 0.17.16",
  "serde",
@@ -285,6 +288,17 @@ version = "0.3.0"
 dependencies = [
  "cabal-map",
  "encoding_rs",
+]
+
+[[package]]
+name = "cabal-style"
+version = "0.3.0"
+dependencies = [
+ "cabal-ebm",
+ "cabal-map",
+ "png 0.17.16",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

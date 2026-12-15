@@ -292,7 +292,20 @@ Caches live in the per-user cache folder (`%LOCALAPPDATA%\cabal-map-editor`, ove
 | `index-<hash>.tsv` | model index of one Data folder (path, kind, triangles, bounds, size, mtime); revalidated by size and mtime on every start, only changed files are re-parsed |
 | `thumbs\<hash>.png` | 256 px thumbnails, keyed by Data folder, path, file size and mtime; they are renders of your own game files, so do not share or commit them |
 
+**Style filters**: theme, role and colour filters and a "fits this map" sort (themes of the open map's areas and colours of its objects); the tooltip shows role, theme and colour chips; **Add results to brush** puts the first 12 results (current order) into the Scatter palette. The style data is built in the background on first use (see [Model style](#model-style-colours-roles-themes)).
+
 Favourites, recents and the jitter options are saved to `browser.json` next to `config.toml`. The first scan of a large client (EP39: about 10 000 models, 5.5 GB) takes some seconds in the background; later starts show the cached index at once.
+
+## Model style: colours, roles, themes
+
+`cabal-style` derives, from the client's own models, textures and maps: the 3-6 main colours of each model (surface-weighted, transparent texels ignored, OKLab), a role (building, wall, fence, tree, plant, rock, prop, floor, road, light, effect, collision-only) with confidence, themes (kinds of places learned from how maps combine models, e.g. "snow village", "desert fields"; unused models are assigned by similarity), and the colour scheme of a map or area (ground, objects, sky, fog, light; dominant and accent colours, contrast). It answers "which models fit a snowy village, and which colours go with them":
+
+    cabal-map style themes --query snow
+    cabal-map style find --theme "snow village" --role building --colour white
+    cabal-map style map world_01 --block 5 --misfits
+    cabal-map style themes --sheets <dir>        # one contact sheet PNG per theme
+
+MCP: `model_describe`, `models_find_style`, `style_themes`, `map_colour_scheme`, `map_misfits`. Results are cached in the per-user cache folder (`style-facts-<hash>.json`, `style-maps-<hash>.json`); the first run on a 10 000-model client takes about 15 s, later runs under a second. Method and measured reliability (role accuracy about 79 % on hand labels, held-out theme agreement 4x chance): `docs/style.md`.
 
 ## MCP server (AI assistants)
 
@@ -358,6 +371,7 @@ All tools take an optional `map` (session id from `map_open`, default: the last 
 | `map_focus`, `map_select` | Attached only: move the user's view / get and set the selection (`entities` list, `entity`, `add`, `clear`; returns the selected ids) |
 | `map_export_minimap` | Render the map top-down and write `<out_dir>/UI/Map/<world>_Max.dds` (+ PNG preview); returns the paths and a small preview image. Options: `world`, `preset` (`match-originals`, `plain`), `format` (`dxt3`, `dxt1`, `argb`), `size`, `mips`, `objects`, `water`, `data_dir`, `overwrite` |
 | `map_focus`, `map_select` | Attached only: move the user's view / selection |
+| `model_describe`, `models_find_style`, `style_themes`, `map_colour_scheme`, `map_misfits` | Model style: role, themes and colours of a model; find models by theme / role / colour / fit; list themes; colour scheme of a map or area (open map or `map_name`, `rect` / `block`); placed models that do not fit their area. See `docs/style.md` |
 | `spawns_list` | Server spawn rectangles of the map's world (species level/HP from `Mobs.scp`) plus blocked-cell / outside-map issues; needs `server_data_dir`, world from the map file name or `world` |
 | `spawn_add`, `spawn_update`, `spawn_delete` | Add, change or delete a server spawn (index from `spawns_list`); in memory until `server_save` |
 | `npcs_list`, `npc_move` | Server NPC rows with gate destinations (not the `.mcl` markers of `map_list_npcs`); move one to a cell |
@@ -411,7 +425,7 @@ Opens a real window, drives the tool code paths, the control endpoint, saving an
     cargo test --release --jobs 8                       # synthetic fixtures, no game files needed
     scripts\test-with-data.ps1 -Data <client Data> [-Samples <original .map folder>] [-Textures <texture library>]
 
-Format notes: `docs/mcl-format.md`, `docs/ebm-format.md`, `docs/map-format.md`, `docs/server-data-format.md`, `docs/lightmap-bake.md`; auto-fill calibration: `docs/autofill.md`. The server-data tests that read real files need `CABAL_SERVER_DATA` (and `CABAL_DATA` for the map alignment check); without them they print `skipped` and pass. See `CONTRIBUTING.md` and `CHANGELOG.md`.
+Format notes: `docs/mcl-format.md`, `docs/ebm-format.md`, `docs/map-format.md`, `docs/server-data-format.md`, `docs/lightmap-bake.md`; auto-fill calibration: `docs/autofill.md`; model style method: `docs/style.md`. The server-data tests that read real files need `CABAL_SERVER_DATA` (and `CABAL_DATA` for the map alignment check); without them they print `skipped` and pass. See `CONTRIBUTING.md` and `CHANGELOG.md`.
 Format notes: `docs/mcl-format.md`, `docs/minimap-format.md`, `docs/ebm-format.md`, `docs/map-format.md`, `docs/server-data-format.md`. The server-data tests that read real files need `CABAL_SERVER_DATA` (and `CABAL_DATA` for the map alignment check); without them they print `skipped` and pass. See `CONTRIBUTING.md` and `CHANGELOG.md`.
 
 ## License

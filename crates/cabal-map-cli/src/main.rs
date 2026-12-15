@@ -4,6 +4,7 @@ mod autofill;
 mod mcp;
 mod minimap;
 mod spawns;
+mod style;
 
 use cabal_map::edit::Rect;
 use cabal_map::mcl::{client_block_md5, md5_field, Mcl};
@@ -32,6 +33,7 @@ const USAGE: &str = "cabal-map <command>
   autofill <mcl> [--rect|--block|--entities] [--mode add|replace] [--band lo,hi] [--min-cover F] [-o out.mcl] [--compare] [--sweep] [--render prefix]   (cabal-map autofill --help)
   mcp [--attach | --headless] [--allow-overwrite]
   bake <mcl> -o <out.mcl> [--before <old.mcl>] [--mode relight|full] [--scope changes|whole|rect|entities] [--dry-run] [--preview out.png] ...   (cabal-map bake --help)
+  style model|find|map|themes|eval|stats ...   model colours, roles, themes, map colour schemes (cabal-map style)
   settings                       print the effective settings and the config file location
 
 Shared flags (override the environment and the config file): --workspace <dir>, --data-dir <client Data dir>,
@@ -112,6 +114,7 @@ fn main() -> ExitCode {
         "validate" => cmd_validate(rest),
         "render" => cmd_render(rest),
         "spawns" => spawns::run(rest),
+        "style" => style::run(rest),
         "minimap" if rest.iter().any(|a| a == "--survey") => minimap::survey(rest),
         "minimap" => minimap::run(rest),
         "export-tmap" => cmd_export_tmap(rest),

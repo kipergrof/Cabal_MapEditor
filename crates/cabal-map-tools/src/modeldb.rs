@@ -47,7 +47,8 @@ pub fn shared_index(data_dir: &Path, max_age: Duration) -> Arc<Index> {
 }
 
 pub fn is_model_tool(name: &str) -> bool {
-    matches!(name, "models_search" | "model_thumbnail")
+    // style tools also work without an open map
+    matches!(name, "models_search" | "model_thumbnail") || crate::style_tools::OWNS.contains(&name)
 }
 
 pub fn tool_defs() -> Vec<Value> {
@@ -99,6 +100,9 @@ fn describe(e: &index::Entry, in_map: bool) -> String {
 
 /// `map_names`: the open map's model table (for `in_map`); `data_dir`: resolved by the caller.
 pub fn call(name: &str, args: &Value, data_dir: Option<PathBuf>, map_names: &[String]) -> Result<Vec<Out>, String> {
+    if crate::style_tools::OWNS.contains(&name) {
+        return crate::style_tools::call(name, args, data_dir, None);
+    }
     let dir = args.get("data_dir").and_then(|v| v.as_str()).map(PathBuf::from).or(data_dir).ok_or("no game Data folder known: pass data_dir, configure it, or open a map from <Data>\\Map")?;
     if !dir.join("Object").is_dir() {
         return Err(format!("{} has no Object folder", dir.display()));

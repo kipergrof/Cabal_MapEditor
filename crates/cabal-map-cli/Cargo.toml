@@ -17,3 +17,4 @@ cabal-server-data = { path = "../cabal-server-data" }
 serde_json = "1"
 cabal-map-bake = { path = "../cabal-map-bake" }
 cabal-minimap = { path = "../cabal-minimap" }
+cabal-style = { path = "../cabal-style" }
