@@ -96,7 +96,7 @@ impl Sessions {
         }
         self.counter += 1;
         let id = format!("m{}", self.counter);
-        let sess = Session { ed, source: p.to_path_buf(), orig_bytes, server: None, bake: Default::default() };
+        let sess = Session { ed, source: p.to_path_buf(), orig_bytes, server: None, bake: Default::default(), plan: None };
         let s = format!("opened {} as session '{}'\n{}{}\n{}", p.display(), id, o.summary, info_text(&sess), CAVEAT);
         self.sessions.insert(id.clone(), sess);
         self.last = Some(id);

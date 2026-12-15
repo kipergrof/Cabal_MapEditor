@@ -13,7 +13,7 @@ impl Sessions {
         ed.data_dir = settings::detect_data_dir(&source).or_else(|| self.cfg.data_dir.clone());
         self.counter += 1;
         let id = format!("m{}", self.counter);
-        self.sessions.insert(id.clone(), Session { ed, source, orig_bytes, server: None, bake: Default::default() });
+        self.sessions.insert(id.clone(), Session { ed, source, orig_bytes, server: None, bake: Default::default(), plan: None });
         self.last = Some(id);
     }
 }

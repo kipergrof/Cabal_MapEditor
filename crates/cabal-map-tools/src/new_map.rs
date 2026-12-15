@@ -110,7 +110,7 @@ impl Sessions {
         ed.data_dir = self.cfg.data_dir.clone();
         self.counter += 1;
         let id = format!("m{}", self.counter);
-        let sess = Session { ed, source: PathBuf::from(NEW_MAP_SOURCE), orig_bytes, server: None, bake: Default::default() };
+        let sess = Session { ed, source: PathBuf::from(NEW_MAP_SOURCE), orig_bytes, server: None, bake: Default::default(), plan: None };
         let s = format!("created new map as session '{}'\n{}\n{}", id, info_text(&sess), CAVEAT);
         self.sessions.insert(id.clone(), sess);
         self.last = Some(id);

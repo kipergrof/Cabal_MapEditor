@@ -39,6 +39,9 @@ impl Rng {
 pub struct Layout {
     pub plan: Plan,
     pub centres: Vec<[f32; 2]>,
+    /// Region boxes (cells x0, z0, x1, z1) and the linked region pairs: the skeleton of the design plan.
+    pub boxes: Vec<[i32; 4]>,
+    pub links: Vec<(usize, usize)>,
 }
 
 /// Catmull-Rom through `ctl`, a point every ~3 cells.
@@ -184,15 +187,18 @@ pub fn layout(seed: u64, regions: usize, rim: f32) -> Layout {
         p[x]
     }
     let mut paths = Vec::new();
+    let mut links = Vec::new();
     for &(i, j, _) in &edges {
         let (a, b) = (find(&mut parent, i), find(&mut parent, j));
         if a != b || rng.f() < 0.35 {
             parent[a] = b;
             paths.push(PathSpec { points: vec![centres[i], centres[j]], width: Some(GAP) });
+            links.push((i, j));
         }
     }
     let plan = Plan { region: Region::Whole, open_areas: areas, paths, ridges, connect: centres.clone(), keep: Vec::new() };
-    Layout { plan, centres }
+    let boxes = boxes.iter().map(|(_, b)| [b[0].round() as i32, b[1].round() as i32, b[2].round() as i32, b[3].round() as i32]).collect();
+    Layout { plan, centres, boxes, links }
 }
 
 /// Closed line along the inner edge of the rim band (cells, corners cut), for map_place_path: the wall row that
@@ -404,6 +410,16 @@ pub fn brief(lib: &Library, habits: &BTreeMap<String, Habit>, style: &str, donor
     }
     s += "\n";
 
+    // design plan skeleton: the AI names the regions, gives each a theme and a landmark, then stores it
+    let skeleton = json!({
+        "concept": "",
+        "regions": lay.boxes.iter().enumerate().map(|(i, b)| json!({"name": format!("region {}", i + 1), "theme": "", "landmark": "", "shape": {"rect": {"x0": b[0], "z0": b[1], "x1": b[2], "z1": b[3]}}})).collect::<Vec<_>>(),
+        "passages": lay.links.iter().map(|&(a, b)| json!({"from": format!("region {}", a + 1), "to": format!("region {}", b + 1)})).collect::<Vec<_>>(),
+    });
+    s += "## Design plan FIRST (map_design_plan action=set)\n";
+    s += "Before placing anything: one sentence of concept, then name every region and give it a theme (what it is about: oil field, oasis camp, bone graveyard, ruined village...) and a landmark model; neighbouring regions should differ. Fill in this skeleton (the boxes follow the terrain plan) and store it; map_design_plan action=get then tells per region what is built and what is missing:\n";
+    s += &format!("plan = {skeleton}\n\n");
+
     s += "## Points of interest (one per region, on the region plaza)\n";
     s += "Build each one with map_place_group: an anchor model at the region centre and the other models by relation (around, along, against, front, near), clear=true on cluttered ground. Never type coordinates object by object: studies on AI scene layout found that no better than random placement. Pick the models from a kit below (they really stand together) and give every region its own theme.\n";
     s += &format!("Region centres (cells): {}\n", lay.centres.iter().map(|c| format!("[{:.0},{:.0}]", c[0], c[1])).collect::<Vec<_>>().join(" "));
@@ -445,11 +461,12 @@ pub fn brief(lib: &Library, habits: &BTreeMap<String, Habit>, style: &str, donor
 
     s += "## Workflow\n";
     s += &format!("1. map_new donor={}\n", donor.map_or("<a real map of the style>".to_string(), |d| d.display().to_string()));
-    s += "2. map_generate_terrain (any preset, e.g. desert-canyon: the settings override the landforms) with plan, settings, texture_stats_from = the donor\n";
-    s += "3. map_validate + map_view overlays=blocked\n";
-    s += "4. border (styles without mountains), points of interest (map_place_group), then the four scatter passes, then map_autofill_blocked\n";
-    s += "5. map_bake_shadows; map_save\n";
-    s += &format!("6. map_critique (every object against the placement habits of the real maps) and patterns_score: read the findings, not the number. Learned from {} map(s), every range is narrow (a single map gives p10 = p90) and even a real map of the style scores low; fix the findings that point the same way several times.\n", m.maps.len());
+    s += "2. map_design_plan action=set (concept, named and themed regions, landmarks, passages)\n";
+    s += "3. map_generate_terrain (any preset, e.g. desert-canyon: the settings override the landforms) with plan, settings, texture_stats_from = the donor\n";
+    s += "4. map_validate + map_view overlays=blocked\n";
+    s += "5. border (styles without mountains), points of interest (map_place_group), then the four scatter passes, then map_autofill_blocked\n";
+    s += "6. map_bake_shadows; map_save\n";
+    s += &format!("7. map_design_plan action=get (every region themed and with its landmark), map_critique (every object against the placement habits of the real maps) and patterns_score: read the findings, not the number. Learned from {} map(s), every range is narrow (a single map gives p10 = p90) and even a real map of the style scores low; fix the findings that point the same way several times.\n", m.maps.len());
 
     let data = json!({
         "learned_maps": m.maps,
@@ -459,6 +476,7 @@ pub fn brief(lib: &Library, habits: &BTreeMap<String, Habit>, style: &str, donor
         "plan": plan,
         "settings": settings,
         "region_centres": lay.centres,
+        "design_plan_skeleton": skeleton,
         "border": {"objects": bd.objects, "rising_terrain": bd.rising, "water": bd.water, "drop": bd.drop, "mountains": bd.mountains, "rim_line": rl},
         "palettes": {"ground_cover": palette(&cover, habits, scale_max), "solid": palette(&solid, habits, scale_max)},
         "built_models": built_models.iter().map(|x| x.0.clone()).collect::<Vec<_>>(),

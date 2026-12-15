@@ -40,6 +40,7 @@ pub mod spawn_brush;
 pub mod generation_brief;
 pub mod critique;
 pub mod place_group;
+pub mod design_plan;
 
 const MAX_VIEW: u32 = 1280;
 
@@ -72,6 +73,8 @@ pub struct Session {
     /// Server spawns/NPCs/warps of this map's world, loaded on demand (see `server`).
     pub server: Option<cabal_server_data::ServerWorld>,
     pub bake: cabal_map_bake::apply::BakeHistory,
+    /// The AI's design plan for this map (named, themed regions), see design_plan.
+    pub plan: Option<design_plan::DesignPlan>,
 }
 
 pub struct Sessions {
@@ -139,7 +142,7 @@ pub fn json_to_result(v: &Value) -> ToolResult {
 
 /// Tools that change the document (the GUI refuses them while "Allow AI edits" is off).
 pub fn is_edit_tool(name: &str) -> bool {
-    if style_tools::OWNS.contains(&name) || server::READ_ONLY.contains(&name) || environment::READ_ONLY.contains(&name) || minimap::READ_ONLY.contains(&name) || texpaint::READ_ONLY.contains(&name) || patterns_tool::READ_ONLY.contains(&name) || heatmap::READ_ONLY.contains(&name) || compare::READ_ONLY.contains(&name) || sound_zones::READ_ONLY.contains(&name) || prefabs::READ_ONLY.contains(&name) || generation_brief::READ_ONLY.contains(&name) || critique::READ_ONLY.contains(&name) {
+    if style_tools::OWNS.contains(&name) || server::READ_ONLY.contains(&name) || environment::READ_ONLY.contains(&name) || minimap::READ_ONLY.contains(&name) || texpaint::READ_ONLY.contains(&name) || patterns_tool::READ_ONLY.contains(&name) || heatmap::READ_ONLY.contains(&name) || compare::READ_ONLY.contains(&name) || sound_zones::READ_ONLY.contains(&name) || prefabs::READ_ONLY.contains(&name) || generation_brief::READ_ONLY.contains(&name) || critique::READ_ONLY.contains(&name) || design_plan::READ_ONLY.contains(&name) {
         return false;
     }
     !matches!(
@@ -366,6 +369,9 @@ impl Sessions {
         }
         if place_group::OWNS.contains(&name) {
             return place_group::call(self, name, &a);
+        }
+        if design_plan::OWNS.contains(&name) {
+            return design_plan::call(self, name, &a);
         }
         if terrain_gen::OWNS.contains(&name) {
             return terrain_gen::call(self, name, &a);
@@ -674,7 +680,7 @@ impl Sessions {
         }
         self.counter += 1;
         let id = format!("m{}", self.counter);
-        let sess = Session { ed, source: p.clone(), orig_bytes: raw, server: None, bake: Default::default() };
+        let sess = Session { ed, source: p.clone(), orig_bytes: raw, server: None, bake: Default::default(), plan: None };
         let mut s = format!("opened {} as session '{}'\n{}", p.display(), id, info_text(&sess));
         s += &format!("\nmodel data dir: {}", sess.ed.data_dir.as_ref().map_or("not found (add_entity needs bounds for new models)".into(), |d| d.display().to_string()));
         self.sessions.insert(id.clone(), sess);
@@ -1056,6 +1062,7 @@ pub fn tool_defs(attached: bool) -> Vec<Value> {
     v.extend(generation_brief::tool_defs());
     v.extend(critique::tool_defs());
     v.extend(place_group::tool_defs());
+    v.extend(design_plan::tool_defs());
     v.extend(terrain_gen::tool_defs());
     v.extend(heatmap::tool_defs());
     v.extend(spawn_brush::tool_defs());
