@@ -81,6 +81,8 @@ pub struct Layers {
     pub npcs: bool,
     pub warps: bool,
     pub water: bool,
+    /// 3D: outline the cells whose step / collision layer lies above the drawn ground
+    pub step: bool,
 }
 
 pub struct View2D {
@@ -248,7 +250,7 @@ impl App {
             view: View2D { scale: 3.0, origin: vec2(0.0, 0.0), rect: egui::Rect::NOTHING, fit: true, focus: None },
             tab: Tab::Map3D,
             right: RightTab::Entities,
-            layers: Layers { ground: GroundMode::Textured, colour: true, ground2d: false, shade: false, blocked: true, grid: false, blocks: true, entities: true, npcs: true, warps: true, water: true },
+            layers: Layers { ground: GroundMode::Textured, colour: true, ground2d: false, shade: false, blocked: true, grid: false, blocks: true, entities: true, npcs: true, warps: true, water: true, step: false },
             srv: crate::server_ui::ServerUi::new(o.world),
             selected: None,
             ms: Default::default(),
@@ -992,6 +994,7 @@ impl App {
             ui.checkbox(&mut l.npcs, "NPC markers");
             ui.checkbox(&mut l.warps, "Warp rects");
             ui.checkbox(&mut l.water, "Water");
+            ui.checkbox(&mut l.step, "Step / collision height (3D)").on_hover_text("Outlines the cells where the walk layer lies above the drawn ground (house floors, stairs). Off by default.");
             self.srv_layer_checks(ui);
             ui.separator();
             if let Some(d) = self.doc.as_mut() {

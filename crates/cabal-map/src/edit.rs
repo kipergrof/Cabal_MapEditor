@@ -3,6 +3,7 @@
 //! (x0..=x1, z0..=z1) addresses vertices (x0..=x1+1, z0..=z1+1). Entity Y is relative to the terrain (client adds the height).
 use crate::dxt::{self, Image};
 use crate::mcl::*;
+use crate::surface::Surface;
 use crate::{Error, Result};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -288,14 +289,13 @@ impl Editor {
         (rect.x0 as usize, rect.z0 as usize, rect.x1 as usize + 1, rect.z1 as usize + 1)
     }
 
-    /// Writes `height[v]` into every terrain-mesh vertex that sits on grid point v inside the vertex rect.
-    fn sync_meshes(&mut self, (vx0, vz0, vx1, vz1): (usize, usize, usize, usize)) -> usize {
+    /// Writes the visual height `vis[v]` into every terrain-mesh vertex that sits on grid point v inside the vertex rect.
+    fn sync_meshes(&mut self, vis: &[f32], (vx0, vz0, vx1, vz1): (usize, usize, usize, usize)) -> usize {
         let (bx0, bx1) = (vx0.saturating_sub(1) / BLOCK_CELLS, (vx1 / BLOCK_CELLS).min(7));
         let (bz0, bz1) = (vz0.saturating_sub(1) / BLOCK_CELLS, (vz1 / BLOCK_CELLS).min(7));
         let mut n = 0;
         for bx in bx0..=bx1 {
             for bz in bz0..=bz1 {
-                let h = &self.mcl.height;
                 let blk = &mut self.mcl.blocks[bx * 8 + bz];
                 for m in [&mut blk.mesh1, &mut blk.mesh2] {
                     if !m.exists() {
@@ -311,7 +311,7 @@ impl Editor {
                         if gx < vx0 || gx > vx1 || gz < vz0 || gz > vz1 || gx >= H_DIM || gz >= H_DIM {
                             continue;
                         }
-                        let y = h[gx * H_DIM + gz];
+                        let y = vis[gx * H_DIM + gz];
                         if p[1] != y {
                             m.set_vert_y(i, y);
                             n += 1;
@@ -323,24 +323,29 @@ impl Editor {
         n
     }
 
+    /// Height edits act on the visual surface (what the user sees and measures). The step layer follows by the same
+    /// amount, so a raise under a stepable object (see `surface`) survives the edit.
     fn apply_heights(&mut self, rect: Rect, f: impl Fn(usize, usize, f32) -> f32, what: String) -> Result<Report> {
         let v = Self::vrect(rect);
         self.begin();
+        let mut vis = Surface::of(&self.mcl).h;
         let mut n = 0;
         let (mut lo, mut hi) = (f32::MAX, f32::MIN);
         for x in v.0..=v.2 {
             for z in v.1..=v.3 {
-                let old = self.mcl.height[x * H_DIM + z];
+                let k = x * H_DIM + z;
+                let old = vis[k];
                 let new = f(x, z, old);
                 lo = lo.min(new);
                 hi = hi.max(new);
                 if new != old {
-                    self.mcl.height[x * H_DIM + z] = new;
+                    self.mcl.height[k] = new + (self.mcl.height[k] - old);
+                    vis[k] = new;
                     n += 1;
                 }
             }
         }
-        let mv = self.sync_meshes(v);
+        let mv = self.sync_meshes(&vis, v);
         report(n, format!("{}: {} height vertices changed in x {}..{} z {}..{} (now {:.1}..{:.1}), {} mesh vertices synced", what, n, v.0, v.2, v.1, v.3, lo, hi, mv))
     }
 
@@ -363,10 +368,11 @@ impl Editor {
                 t
             }
             FlattenTarget::Average => {
+                let vis = Surface::of(&self.mcl);
                 let mut s = 0.0f64;
                 for x in v.0..=v.2 {
                     for z in v.1..=v.3 {
-                        s += self.mcl.height[x * H_DIM + z] as f64;
+                        s += vis.at(x, z) as f64;
                     }
                 }
                 (s / ((v.2 - v.0 + 1) * (v.3 - v.1 + 1)) as f64) as f32
@@ -381,7 +387,7 @@ impl Editor {
         if !(1..=16).contains(&radius) {
             return Err(Error::new("radius must be 1..16"));
         }
-        let src = self.mcl.height.clone();
+        let src = Surface::of(&self.mcl).h;
         let r = radius as i64;
         self.apply_heights(
             rect,

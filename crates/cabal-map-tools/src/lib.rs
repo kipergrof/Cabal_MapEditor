@@ -715,7 +715,7 @@ pub(crate) fn info_text(s: &Session) -> String {
     let (u, r) = s.ed.undo_depth();
     let d = s.ed.diff();
     let (mut lo, mut hi) = (f32::MAX, f32::MIN);
-    for v in &m.height {
+    for v in &cabal_map::surface::Surface::of(m).h {
         lo = lo.min(*v);
         hi = hi.max(*v);
     }
@@ -800,10 +800,11 @@ fn cells(s: &mut Session, a: &A) -> ToolResult {
         }
         t.push('\n');
     }
+    let sf = cabal_map::surface::Surface::of(m);
     let (mut lo, mut hi, mut sum, mut n) = (f32::MAX, f32::MIN, 0.0f64, 0u32);
     for x in rect.x0..=rect.x1 + 1 {
         for z in rect.z0..=rect.z1 + 1 {
-            let h = m.hget(x as usize, z as usize);
+            let h = sf.at(x as usize, z as usize);
             lo = lo.min(h);
             hi = hi.max(h);
             sum += h as f64;
@@ -819,7 +820,7 @@ fn cells(s: &mut Session, a: &A) -> ToolResult {
             for z in (rect.z0..=rect.z1 + 1).step_by(step) {
                 t += &format!("\n{:>3}:", z);
                 for x in &cols {
-                    t += &format!(" {:.0}", m.hget(*x as usize, z as usize));
+                    t += &format!(" {:.0}", sf.at(*x as usize, z as usize));
                 }
             }
         } else {

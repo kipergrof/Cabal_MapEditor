@@ -4,6 +4,7 @@
 use crate::dxt;
 use crate::edit::Rect;
 use crate::mcl::*;
+use crate::surface::Surface;
 use crate::tmap::Tmap;
 use std::collections::HashMap;
 
@@ -153,20 +154,7 @@ fn rotate(q: [f32; 4], v: [f32; 3]) -> [f32; 3] {
     [v[0] + w * t[0] + (y * t[2] - z * t[1]), v[1] + w * t[1] + (z * t[0] - x * t[2]), v[2] + w * t[2] + (x * t[1] - y * t[0])]
 }
 
-/// Terrain height as the client interpolates it (triangle split along the (x,z)-(x+1,z+1) diagonal).
-pub fn ground_at(m: &Mcl, x: f32, z: f32) -> f32 {
-    let (fx, fz) = ((x / CELL).clamp(0.0, 255.999), (z / CELL).clamp(0.0, 255.999));
-    let (ix, iz) = (fx as usize, fz as usize);
-    let (ax, az) = (fx - ix as f32, fz - iz as f32);
-    let (h1, h2, h3, h4) = (m.hget(ix, iz), m.hget(ix + 1, iz), m.hget(ix, iz + 1), m.hget(ix + 1, iz + 1));
-    if ax > az {
-        h2 + (1.0 - ax) * (h1 - h2) + az * (h4 - h2)
-    } else {
-        h3 + ax * (h4 - h3) + (1.0 - az) * (h1 - h3)
-    }
-}
-
-/// (lowest, highest) Y of the rotated, scaled model box relative to the terrain under the entity (entity Y is relative).
+/// (lowest, highest) Y of the rotated, scaled model box relative to the step layer under the entity (entity Y is relative).
 pub fn rel_y_extent(m: &Mcl, e: &Placed) -> Option<(f32, f32)> {
     let s = usize::try_from(e.stuff).ok().and_then(|i| m.stuffs.get(i))?;
     let (mut lo, mut hi) = (f32::MAX, f32::MIN);
@@ -355,6 +343,7 @@ fn payloads(mcl: &Mcl, v: &mut Vec<Finding>) {
 
 fn placements(mcl: &Mcl, _opts: &CheckOptions, v: &mut Vec<Finding>) {
     let mut seen: HashMap<(i32, [i64; 3], [i64; 4], [i64; 3]), usize> = HashMap::new();
+    let sf = Surface::of(mcl);
     for (id, e) in mcl.entities.iter().enumerate() {
         let name = mcl.stuff_name(e.stuff);
         if !e.pos.iter().all(|p| p.is_finite()) {
@@ -379,6 +368,9 @@ fn placements(mcl: &Mcl, _opts: &CheckOptions, v: &mut Vec<Finding>) {
             continue;
         }
         if let Some((lo, hi)) = rel_y_extent(mcl, e) {
+            // objects rest on the step layer (on a stepable floor) or on the visual ground below it: floating = above the
+            // step layer, buried = below the visual ground (`hi` is relative to the step layer)
+            let hi = hi + sf.step(mcl, e.pos[0], e.pos[2]);
             if lo > FLOAT_ABOVE {
                 push(v, Severity::Warning, "entity-floating", Some(Location::Entity(id)), format!("entity {} ({}) floats {:.0} units above the terrain", id, name, lo));
             } else if hi < -BURIED_BELOW {

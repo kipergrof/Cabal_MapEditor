@@ -297,13 +297,14 @@ fn water_overlay(mcl: &Mcl, rect: Rect, ppc: f32, cv: &mut Canvas) {
     let w = crate::water::Water::of(mcl);
     // fixed blue so the tint reads against the colour map whatever the sea colour is
     let col = [30, 110, 220];
+    let sf = crate::surface::Surface::of(mcl);
     for t in &w.tiles {
         let (cx0, cx1) = (((t.x0 / CELL).floor() as i32).max(rect.x0), (((t.x1 / CELL).ceil() as i32) - 1).min(rect.x1));
         let (cz0, cz1) = (((t.z0 / CELL).floor() as i32).max(rect.z0), (((t.z1 / CELL).ceil() as i32) - 1).min(rect.z1));
         for cx in cx0..=cx1 {
             for cz in cz0..=cz1 {
                 let (x, z) = (cx as usize, cz as usize);
-                let h = (mcl.hget(x, z) + mcl.hget((x + 1).min(256), z) + mcl.hget(x, (z + 1).min(256)) + mcl.hget((x + 1).min(256), (z + 1).min(256))) / 4.0;
+                let h = (sf.at(x, z) + sf.at((x + 1).min(256), z) + sf.at(x, (z + 1).min(256)) + sf.at((x + 1).min(256), (z + 1).min(256))) / 4.0;
                 if h < t.y {
                     let px = |c: i32, c0: i32| ((c - c0) as f32 * ppc).round() as i32;
                     cv.fill(px(cx, rect.x0), px(cz, rect.z0), px(cx + 1, rect.x0) - 1, px(cz + 1, rect.z0) - 1, col, 0.55);
@@ -313,13 +314,14 @@ fn water_overlay(mcl: &Mcl, rect: Rect, ppc: f32, cv: &mut Canvas) {
     }
 }
 
-/// Grayscale height map of the vertices of `rect` (white = highest). Returns (png, min, max).
+/// Grayscale visual-surface height map of the vertices of `rect` (white = highest). Returns (png, min, max).
 pub fn render_heightmap(mcl: &Mcl, rect: Rect, size: u32) -> Result<(Vec<u8>, f32, f32)> {
     let (ppc, w, h) = canvas_size(rect, size)?;
+    let sf = crate::surface::Surface::of(mcl);
     let at = |ox: usize, oy: usize| {
         let cx = (rect.x0 as usize + (ox as f32 / ppc) as usize).min(A_DIM - 1);
         let cz = (rect.z0 as usize + (oy as f32 / ppc) as usize).min(A_DIM - 1);
-        mcl.hget(cx, cz)
+        sf.at(cx, cz)
     };
     let (mut lo, mut hi) = (f32::MAX, f32::MIN);
     for oy in 0..h {

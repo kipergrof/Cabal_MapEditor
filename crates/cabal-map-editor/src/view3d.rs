@@ -8,6 +8,7 @@ use crate::xform;
 use crate::util::*;
 use cabal_map::edit::Rect as CRect;
 use cabal_map::mcl::*;
+use cabal_map::surface::Surface;
 use eframe::egui::{self, pos2, vec2, Color32, Pos2, Rect, Sense};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -105,10 +106,11 @@ fn frustum(m: &[[f32; 4]; 4]) -> [[f32; 4]; 6] {
     [s(0, 1.0), s(0, -1.0), s(1, 1.0), s(1, -1.0), [m[2][0], m[2][1], m[2][2], m[2][3]], s(2, -1.0)]
 }
 
-/// First intersection of the ray with the height field (march + bisection).
-pub fn pick_terrain(m: &Mcl, o: V3, d: V3) -> Option<(f32, V3)> {
+/// First intersection of the ray with the visible ground (march + bisection). Houses stand on this surface; the raised
+/// step layer inside their footprints is not part of it.
+pub fn pick_terrain(sf: &Surface, o: V3, d: V3) -> Option<(f32, V3)> {
     let inside = |p: V3| p[0] >= 0.0 && p[2] >= 0.0 && p[0] < 25600.0 && p[2] < 25600.0;
-    let below = |p: V3| p[1] <= ground_height(m, p[0], p[2]);
+    let below = |p: V3| p[1] <= sf.height(p[0], p[2]);
     let mut t = 0.0f32;
     let mut prev = 0.0f32;
     let step = 60.0;
@@ -442,7 +444,7 @@ impl App {
         if let Some(r) = self.cam.focus_rect.take() {
             let (cx, cz) = ((r.x0 + r.x1 + 1) as f32 * 50.0, (r.z0 + r.z1 + 1) as f32 * 50.0);
             let ext = (r.width().max(r.height()) as f32 * 100.0).max(800.0);
-            let c = [cx, ground_height(doc.mcl(), cx, cz), cz];
+            let c = [cx, doc.surface().height(cx, cz), cz];
             self.cam.dist = ext * 1.25;
             self.cam.pitch = -0.85;
             match self.cam.mode {
@@ -571,7 +573,7 @@ impl App {
         let (mut ground_hit, mut ent_hit) = (None, None);
         if let (Some((o, d)), Some(doc)) = (ray, &self.doc) {
             let m = doc.mcl();
-            ground_hit = pick_terrain(m, o, d);
+            ground_hit = pick_terrain(doc.surface(), o, d);
             ent_hit = pick_entity(m, self.r3d.as_ref(), &doc.stuff_names, o, d);
         }
         let cellf = ground_hit.map(|(_, p)| [p[0] / CELL, p[2] / CELL]).filter(|c| c[0] >= 0.0 && c[1] >= 0.0 && c[0] < 256.0 && c[1] < 256.0);
@@ -741,6 +743,19 @@ impl App {
                 }
             }
         }
+        if self.layers.step {
+            let c = [1.0, 0.55, 0.1, 1.0];
+            for &(cx, cz) in &doc.step_cells {
+                let p = |dx: usize, dz: usize| {
+                    let (x, z) = (cx as usize + dx, cz as usize + dz);
+                    [x as f32 * CELL, m.hget(x, z) + 4.0, z as f32 * CELL]
+                };
+                for (a, b) in [((0, 0), (1, 0)), ((1, 0), (1, 1)), ((1, 1), (0, 1)), ((0, 1), (0, 0))] {
+                    lines.push(LineVert { pos: p(a.0, a.1), col: c });
+                    lines.push(LineVert { pos: p(b.0, b.1), col: c });
+                }
+            }
+        }
         self.srv_lines_3d(m, &mut lines, &mut top);
         if let Some(e) = self.selected.and_then(|i| m.entities.get(i)) {
             box_lines(&mut top, m, e, [1.0, 0.9, 0.2, 1.0]);
@@ -781,7 +796,7 @@ impl App {
         r3d.settings = self.rsettings.clone();
         r3d.water.enabled = self.layers.water;
         r3d.preview.clone_from(self.autofill.kinds());
-        r3d.sync(doc.ver, m, &doc.stuff_names);
+        r3d.sync(doc.ver, m, doc.surface(), &doc.stuff_names);
         r3d.update_env(m, doc.ver, &doc.path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default());
         let hover = pick.filter(|_| t == Tool::Select);
         let eye = self.cam.eye();

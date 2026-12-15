@@ -164,7 +164,7 @@ impl App {
             }
         }
         if self.layers.water {
-            if let Some(t) = crate::water_ui::overlay(painter.ctx(), &doc.id, doc.ver, doc.mcl()) {
+            if let Some(t) = crate::water_ui::overlay(painter.ctx(), &doc.id, doc.ver, doc.mcl(), doc.surface()) {
                 painter.image(t.id(), map_rect, full_uv, Color32::WHITE);
             }
         }
@@ -389,7 +389,7 @@ impl App {
                 } else {
                     let doc = self.doc.as_mut().unwrap();
                     if t == Tool::Height {
-                        let h = doc.mcl().hget(cell.0.clamp(0, 256) as usize, cell.1.clamp(0, 256) as usize);
+                        let h = doc.surface().at(cell.0.clamp(0, 256) as usize, cell.1.clamp(0, 256) as usize);
                         self.tools.flatten_to = Some(h);
                     }
                     self.press = Some(Press::Stroke { last: (i32::MIN, i32::MIN), at: Instant::now() - Duration::from_secs(1), any: false });

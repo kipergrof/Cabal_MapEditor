@@ -40,7 +40,7 @@ pub fn panel(ui: &mut egui::Ui, doc: &mut Doc) {
 }
 
 /// 256x256 overlay of the cells that lie below a water plane; cached per document version in the egui context.
-pub fn overlay(ctx: &egui::Context, key: &str, ver: u64, m: &Mcl) -> Option<TextureHandle> {
+pub fn overlay(ctx: &egui::Context, key: &str, ver: u64, m: &Mcl, sf: &cabal_map::surface::Surface) -> Option<TextureHandle> {
     let id = egui::Id::NULL.with("water_overlay");
     if let Some((k, v, t)) = ctx.data(|d| d.get_temp::<(String, u64, TextureHandle)>(id)) {
         if k == key && v == ver {
@@ -61,7 +61,7 @@ pub fn overlay(ctx: &egui::Context, key: &str, ver: u64, m: &Mcl) -> Option<Text
                     continue;
                 }
                 let (x1, z1) = ((cx + 1).min(256), (cz + 1).min(256));
-                let h = (m.hget(cx, cz) + m.hget(x1, cz) + m.hget(cx, z1) + m.hget(x1, z1)) / 4.0;
+                let h = (sf.at(cx, cz) + sf.at(x1, cz) + sf.at(cx, z1) + sf.at(x1, z1)) / 4.0;
                 if h < t.y {
                     px[cz * 256 + cx] = Color32::from_rgba_unmultiplied(30, 110, 220, 120);
                 }

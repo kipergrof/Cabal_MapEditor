@@ -8,6 +8,7 @@ use cabal_ebm::{AlphaMode, StuffKind};
 use bytemuck::{Pod, Zeroable};
 use cabal_map::ground::{self, BlockGround, GroundDiag, GroundTextures, NO_TEX};
 use cabal_map::mcl::*;
+use cabal_map::surface::Surface;
 use eframe::egui;
 use eframe::egui_wgpu::RenderState;
 use eframe::wgpu::{self, util::DeviceExt};
@@ -753,9 +754,10 @@ impl Renderer3D {
     }
 
     /// 4 vertices per cell (see the shared index buffer), heights and normals from the grid, tile data from `g`.
-    fn block_verts(m: &Mcl, j: usize, g: &BlockGround, layer_of: &[u16]) -> (Vec<TVert>, f32, f32) {
+    fn block_verts(sf: &Surface, j: usize, g: &BlockGround, layer_of: &[u16]) -> (Vec<TVert>, f32, f32) {
         let (x0, z0) = ((j / 8) * 32, (j % 8) * 32);
-        let hg = |x: i64, z: i64| m.hget(x.clamp(0, 256) as usize, z.clamp(0, 256) as usize);
+        // the drawn ground is the visual surface; the step layer (raised under stepable objects) is never drawn
+        let hg = |x: i64, z: i64| sf.at(x.clamp(0, 256) as usize, z.clamp(0, 256) as usize);
         let (mut lo, mut hi) = (f32::MAX, f32::MIN);
         let mut pn: Vec<([f32; 3], [f32; 3])> = Vec::with_capacity(33 * 33);
         for i in 0..=32usize {
@@ -826,11 +828,12 @@ impl Renderer3D {
         device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: bgl, entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) }] })
     }
 
-    fn height_hash(m: &Mcl, j: usize) -> u64 {
+    fn height_hash(m: &Mcl, sf: &Surface, j: usize) -> u64 {
         let (x0, z0) = ((j / 8) * 32, (j % 8) * 32);
         let mut v = Vec::with_capacity(35 * 35);
         for x in x0.saturating_sub(1)..=(x0 + 33).min(256) {
             for z in z0.saturating_sub(1)..=(z0 + 33).min(256) {
+                v.push(sf.at(x, z));
                 v.push(m.hget(x, z));
             }
         }
@@ -889,7 +892,7 @@ impl Renderer3D {
     }
 
     /// Brings GPU data in line with the document (hash compares; only changed blocks / entities are re-uploaded).
-    pub fn sync(&mut self, ver: u64, m: &Mcl, names: &[String]) {
+    pub fn sync(&mut self, ver: u64, m: &Mcl, sf: &Surface, names: &[String]) {
         if ver == self.last_ver && hash_bytes(&self.preview) == self.preview_hash {
             return;
         }
@@ -915,17 +918,17 @@ impl Renderer3D {
         self.water.sync(&self.device, m);
         if self.blocks.is_empty() {
             for j in 0..BLOCKS {
-                let (v, lo, hi) = Self::block_verts(m, j, &self.ground_blocks[j], &self.ground_layer_of);
+                let (v, lo, hi) = Self::block_verts(sf, j, &self.ground_blocks[j], &self.ground_layer_of);
                 let vb = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: bytemuck::cast_slice(&v), usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST });
                 let tex = make_texture(&self.device, &self.queue, 256, 256, &vec![128u8; 256 * 256 * 4]);
                 let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &self.tex_bgl, entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&tex.create_view(&Default::default())) }] });
-                self.blocks.push(BlockGpu { vb, tex, bind, h_hash: Self::height_hash(m, j), c_hash: 0, g_hash: ground::block_key(m, j), min_y: lo, max_y: hi });
+                self.blocks.push(BlockGpu { vb, tex, bind, h_hash: Self::height_hash(m, sf, j), c_hash: 0, g_hash: ground::block_key(m, j), min_y: lo, max_y: hi });
             }
             self.heights_dirty = true;
         }
         let mut ground_changed = false;
         for j in 0..BLOCKS {
-            let hh = Self::height_hash(m, j);
+            let hh = Self::height_hash(m, sf, j);
             let gh = ground::block_key(m, j);
             let regen = gh != self.blocks[j].g_hash;
             if regen {
@@ -934,7 +937,7 @@ impl Renderer3D {
                 ground_changed = true;
             }
             if hh != self.blocks[j].h_hash || regen || tex_changed {
-                let (v, lo, hi) = Self::block_verts(m, j, &self.ground_blocks[j], &self.ground_layer_of);
+                let (v, lo, hi) = Self::block_verts(sf, j, &self.ground_blocks[j], &self.ground_layer_of);
                 self.queue.write_buffer(&self.blocks[j].vb, 0, bytemuck::cast_slice(&v));
                 self.blocks[j].h_hash = hh;
                 self.blocks[j].min_y = lo;
@@ -1355,5 +1358,77 @@ impl Renderer3D {
         self.stats.draw_calls = calls;
         self.stats.frame_ms = t_frame.elapsed().as_secs_f32() * 1000.0;
         self.tex_id
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cabal_map::testdata::{real_map, skipped, tiny_mcl};
+
+    /// Corner Y of every drawn cell, as (grid x, grid z, y).
+    fn drawn_corners(m: &Mcl, sf: &Surface, j: usize) -> Vec<(usize, usize, f32)> {
+        let g = ground::block_ground(m, j);
+        let (v, _, _) = Renderer3D::block_verts(sf, j, &g, &[]);
+        let (x0, z0) = ((j / 8) * 32, (j % 8) * 32);
+        let mut out = Vec::new();
+        for i in 0..32usize {
+            for k in 0..32usize {
+                for c in 0..4usize {
+                    out.push((x0 + i + c / 2, z0 + k + c % 2, v[(i * 32 + k) * 4 + c].pos[1]));
+                }
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn ground_is_drawn_from_the_visual_layer_not_the_step_layer() {
+        let mut m = tiny_mcl();
+        let flat = Surface::of(&m);
+        for x in 8..=12 {
+            for z in 8..=12 {
+                m.height[x * H_DIM + z] += 300.0;
+            }
+        }
+        let sf = Surface::of(&m);
+        assert_eq!(sf, flat, "a step raise does not change the visual layer");
+        for (x, z, y) in drawn_corners(&m, &sf, 0) {
+            assert_eq!(y, flat.at(x, z), "vertex ({x},{z}) must not follow the step layer");
+        }
+        // the height hash sees step-layer changes too (entities are placed on it)
+        let (a, b) = (Renderer3D::height_hash(&tiny_mcl(), &flat, 0), Renderer3D::height_hash(&m, &sf, 0));
+        assert_ne!(a, b);
+    }
+
+    #[test]
+    fn real_world_01_ground_vertices_equal_the_mesh_heights() {
+        let Some(p) = real_map(1) else { return skipped("rendered ground heights") };
+        let m = Mcl::load(&p).unwrap();
+        let sf = Surface::of(&m);
+        let mut mesh_y = vec![f32::NAN; H_DIM * H_DIM];
+        for b in &m.blocks {
+            for me in [&b.mesh1, &b.mesh2] {
+                if me.exists() {
+                    for i in 0..me.num_verts() {
+                        let v = me.vert_pos(i);
+                        mesh_y[(v[0] / CELL).round() as usize * H_DIM + (v[2] / CELL).round() as usize] = v[1];
+                    }
+                }
+            }
+        }
+        let (mut checked, mut above) = (0usize, 0usize);
+        for j in 0..BLOCKS {
+            for (x, z, y) in drawn_corners(&m, &sf, j) {
+                let w = mesh_y[x * H_DIM + z];
+                if !w.is_nan() {
+                    assert_eq!(y, w, "block {j} vertex ({x},{z})");
+                    checked += 1;
+                    above += (m.hget(x, z) - w > 1.0) as usize;
+                }
+            }
+        }
+        assert!(checked > 100_000);
+        assert!(above > 100, "the map has step-layer points that would have been drawn as walls ({above})");
     }
 }

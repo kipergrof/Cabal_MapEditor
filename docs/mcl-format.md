@@ -97,8 +97,38 @@ What the Game lighting mode draws (all of it a plausible reconstruction, not a v
 ## Geometry and indexing
 
 - Cell = 100 units, block = 32x32 cells = 3200 units, 8x8 blocks = 256x256 cells = 25600 units. Block `bx = x/3200`, `bz = z/3200`. The height grid has 257 corner points; block j covers `[bx*32..bx*32+32][bz*32..bz*32+32]` inclusive (edges shared).
-- Terrain mesh vertices are the height-grid samples; the mesh is derived from the height field plus the per-face texture.
+- Terrain mesh vertices sit on the grid points, but their Y is the visual layer, not the stored grid: see "Height layers".
 - Cell attribute bits: 0x01 blocked, 0x02 no-battle, 0x04 town, 0x08 low attack, 0x10 high attack. Walkability uses the attribute grid only, not heights or object geometry.
+
+## Height layers
+
+A map has two height layers on the same 257x257 grid:
+
+| Layer | Stored in | Meaning |
+|---|---|---|
+| visual surface ("Heightmap1") | Y of the terrain mesh vertices | the ground that is drawn; houses stand on it |
+| step / collision layer ("Heightmap2") | the section 4 `height` grid | what the client adds to an entity's Y and what a character stands on; equal to the visual layer except where a stepable object (house floor, stairs, roof, bridge) raised it to the object's surface |
+
+Measured on all maps (31 of a 2011-era client, 98 of an EP39 client), at every grid point that has a mesh vertex (2,046,452 and 6,223,227 points):
+
+- Mesh1 and Mesh2 agree on the Y of every shared grid point (0 disagreements).
+- Step layer != visual layer at 171,823 points (30 maps) and 840,767 points (96 maps); it is above the visual layer at all but 1 point in each client. The raise ranges from a few units (stairs) to hundreds (roofs, bridges, cliff objects) and follows the stepable footprints, so drawing the stored grid makes the ground rise as vertical walls around buildings.
+- Entities: Y is relative to the step layer, but objects rest on the visual layer. Among the entities with a step raise of 30 or more under them, `Y + step` is within 20 units of the visual surface for 1,334 of 2,931 (2011-era client) while `|Y| < 20` holds for 429; 6,096 vs 3,390 of 17,825 on EP39.
+- The lightmap calibration test (`cabal-map-bake`, `CABAL_MAP_SAMPLES`) reproduces the shipped lightmaps from the `.map` Heightmap1, i.e. the visual layer.
+
+Rule for code (`cabal_map::surface::Surface` is the visual layer, `Mcl::height` / `place::client_height` the step layer):
+
+| Consumer | Layer |
+|---|---|
+| 3D ground vertices and normals, 2D height shading, `--kind heightmap`, water-below-ground tint | visual |
+| ray vs ground (picking, click-to-place, ghost), "snap to ground" (relative Y = `-step`), floating / buried checks | visual |
+| height brush, flatten, smooth, `set_grid`, height read-outs | edit the visual layer; the step layer moves by the same amount, so the raise is kept |
+| entity world position (`Y + height`), NPC / spawn markers, walk mode, minimap object placement, blocking raster of the auto-fill | step layer |
+| lightmap bake (terrain light and shadows) | visual |
+| `.map` export / import | Heightmap1 = visual, Heightmap2 = step layer (see `map-format.md`) |
+| new-map generator | both layers equal |
+
+Unchanged maps still save byte-identical: nothing rewrites either layer unless a height tool runs. Layers > "Step / collision height (3D)" outlines the cells where the step layer lies above the drawn ground.
 
 ## Terrain meshes (what the generator writes)
 

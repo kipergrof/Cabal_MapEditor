@@ -531,7 +531,7 @@ impl App {
                     let (px, py, pz) = m.entities.get(eid).map_or((12800.0, 0.0, 12800.0), |e| (e.pos[0], e.pos[1], e.pos[2]));
                     let gy = crate::doc::ground_height(m, px, pz);
                     let o = [px, py + gy + 6000.0, pz];
-                    (m.entities.get(eid).and_then(|e| box_from_above(m, e)), crate::view3d::pick_terrain(m, o, [0.0, -1.0, 0.0]), gy)
+                    (m.entities.get(eid).and_then(|e| box_from_above(m, e)), crate::view3d::pick_terrain(self.doc.as_ref().unwrap().surface(), o, [0.0, -1.0, 0.0]), self.doc.as_ref().unwrap().surface().height(px, pz))
                 };
                 if !self.doc.as_ref().unwrap().mcl().entities.is_empty() {
                     self.st_check(hit.is_some(), "ray picks the entity box from above");

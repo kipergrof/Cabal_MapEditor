@@ -328,7 +328,9 @@ pub struct Prepared {
 }
 
 fn bake_state(m: &Mcl, models: &dyn Models, p: &BakeParams, rect: TexelRect, ctl: &Control) -> Option<(LightLayer, usize, usize)> {
-    let hf = HeightField::new(&m.height);
+    // light falls on the visible ground, not on the raised step layer inside stepable footprints
+    let surface = cabal_map::surface::Surface::of(m);
+    let hf = HeightField::new(&surface.h);
     let inst = if p.object_shadows { instances(m, models) } else { Vec::new() };
     let scene = Scene::build(&hf, &inst, &rect, p);
     let layer = bake(&hf, &scene, p, rect, ctl)?;

@@ -5,6 +5,7 @@
 //! model. All maths here works on that stored (relative) Y; the terrain only enters through `snap`.
 use crate::edit::{Editor, Report};
 use crate::mcl::*;
+use crate::surface::Surface;
 use crate::{Error, Result};
 
 /// Side length of the map in world units.
@@ -74,23 +75,10 @@ pub fn yaw_of(q: Q) -> f32 {
     (2.0 * (w * y + x * z)).atan2(1.0 - 2.0 * (y * y + x * x)).to_degrees() as f32
 }
 
-/// Client terrain height: triangle interpolation along the (x,z)-(x+1,z+1) cell diagonal.
-pub fn ground_at(m: &Mcl, x: f32, z: f32) -> f32 {
-    let (fx, fz) = ((x / CELL).clamp(0.0, 255.999), (z / CELL).clamp(0.0, 255.999));
-    let (ix, iz) = (fx as usize, fz as usize);
-    let (ax, az) = (fx - ix as f32, fz - iz as f32);
-    let (h1, h2, h3, h4) = (m.hget(ix, iz), m.hget(ix + 1, iz), m.hget(ix, iz + 1), m.hget(ix + 1, iz + 1));
-    if ax > az {
-        h2 + (1.0 - ax) * (h1 - h2) + az * (h4 - h2)
-    } else {
-        h3 + ax * (h4 - h3) + (1.0 - az) * (h1 - h3)
-    }
-}
-
-/// Unit terrain normal at (x, z) from central differences over one cell.
-pub fn terrain_normal(m: &Mcl, x: f32, z: f32) -> V3 {
-    let (hx0, hx1) = (ground_at(m, x - CELL / 2.0, z), ground_at(m, x + CELL / 2.0, z));
-    let (hz0, hz1) = (ground_at(m, x, z - CELL / 2.0), ground_at(m, x, z + CELL / 2.0));
+/// Unit normal of the visual surface at (x, z) from central differences over one cell.
+pub fn terrain_normal(sf: &Surface, x: f32, z: f32) -> V3 {
+    let (hx0, hx1) = (sf.height(x - CELL / 2.0, z), sf.height(x + CELL / 2.0, z));
+    let (hz0, hz1) = (sf.height(x, z - CELL / 2.0), sf.height(x, z + CELL / 2.0));
     let n = [-(hx1 - hx0) as f64 / CELL as f64, 1.0, -(hz1 - hz0) as f64 / CELL as f64];
     let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
     [(n[0] / l) as f32, (n[1] / l) as f32, (n[2] / l) as f32]
@@ -178,11 +166,17 @@ pub fn bottom_offset(m: &Mcl, stuff: i32, rot: Q, scale: V3) -> f32 {
     low as f32
 }
 
-/// Snaps one model to the terrain. `align_slope` first replaces pitch/roll by the tilt of the terrain normal (yaw kept).
+/// Snaps one model to the visual ground. `align_slope` first replaces pitch/roll by the tilt of the terrain normal (yaw kept).
 pub fn snap(m: &Mcl, stuff: i32, t: Tr, mode: Snap, align_slope: bool) -> Tr {
+    snap_on(m, &Surface::of(m), stuff, t, mode, align_slope)
+}
+
+/// `snap` with a precomputed surface. Y is relative to the step layer; where a stepable raised it over the visual ground
+/// there are two grounds (relative Y 0 and `-step`) and the one nearer to the current Y wins.
+pub fn snap_on(m: &Mcl, sf: &Surface, stuff: i32, t: Tr, mode: Snap, align_slope: bool) -> Tr {
     let mut t = t;
     if align_slope {
-        let n = d3(terrain_normal(m, t.pos[0], t.pos[2]));
+        let n = d3(terrain_normal(sf, t.pos[0], t.pos[2]));
         let up = [0.0, 1.0, 0.0];
         let axis = [up[1] * n[2] - up[2] * n[1], up[2] * n[0] - up[0] * n[2], up[0] * n[1] - up[1] * n[0]];
         let s = (axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]).sqrt();
@@ -195,10 +189,13 @@ pub fn snap(m: &Mcl, stuff: i32, t: Tr, mode: Snap, align_slope: bool) -> Tr {
         };
         t.rot = q32(qnorm(qmul(tilt, yaw_q(yaw_of(t.rot) as f64))));
     }
-    t.pos[1] = match mode {
+    let base = match mode {
         Snap::Origin => 0.0,
         Snap::Bottom => -bottom_offset(m, stuff, t.rot, t.scale),
     };
+    // objects rest on the step layer (floors) or on the visual ground below it (houses): take the nearer one
+    let on_visual = base - sf.step(m, t.pos[0], t.pos[2]);
+    t.pos[1] = if (on_visual - t.pos[1]).abs() < (base - t.pos[1]).abs() { on_visual } else { base };
     t
 }
 
@@ -257,8 +254,9 @@ pub fn plan(m: &Mcl, ids: &[usize], spec: &GroupSpec) -> Result<Vec<(usize, Tr)>
         trs = translate_group(&trs, spec.translate);
     }
     if let Some(mode) = spec.snap {
+        let sf = Surface::of(m);
         for (t, &i) in trs.iter_mut().zip(ids) {
-            *t = snap(m, m.entities[i].stuff, *t, mode, spec.align_slope);
+            *t = snap_on(m, &sf, m.entities[i].stuff, *t, mode, spec.align_slope);
         }
     }
     Ok(ids.iter().copied().zip(trs).collect())
@@ -473,12 +471,13 @@ mod tests {
         // the tiny map slopes (0.5 per vertex in x and in z): the aligned up vector follows the terrain normal
         let a = snap(&m, 0, Tr { rot: quat_from_euler_deg(40.0, 25.0, 10.0), ..t }, Snap::Origin, true);
         let up = rotate_vec(a.rot, [0.0, 1.0, 0.0]);
-        let n = terrain_normal(&m, 1500.0, 1500.0);
+        let n = terrain_normal(&Surface::of(&m), 1500.0, 1500.0);
         assert!(near(up, n, 1e-4), "{:?} {:?}", up, n);
         assert!((yaw_of(a.rot) - yaw_of(quat_from_euler_deg(40.0, 0.0, 0.0))).abs() < 40.0);
         // flat ground: align is the identity tilt
-        let mut flat = tiny_mcl();
-        flat.height.iter_mut().for_each(|h| *h = 10.0);
+        let mut fe = Editor::new(tiny_mcl());
+        fe.flatten(crate::edit::Rect::new(0, 0, 255, 255), crate::edit::FlattenTarget::Value(10.0)).unwrap();
+        let flat = fe.mcl;
         let f = snap(&flat, 0, Tr { rot: quat_from_euler_deg(40.0, 25.0, 10.0), ..t }, Snap::Origin, true);
         assert!(qnear(f.rot, quat_from_euler_deg(40.0, 0.0, 0.0), 1e-5));
     }

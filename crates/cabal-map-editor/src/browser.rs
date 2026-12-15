@@ -493,9 +493,10 @@ impl Browser {
 /// Places `e` into the map: adds the model table entry when it is new (once) and one entity, as one undo step.
 /// The table path is `e.rel` (relative to `Data\Object`, like every existing table entry), and the bounds come from the
 /// index, so the editor core does not look the file up.
-pub fn place_entity(ed: &mut Editor, e: &Entry, xz: [f32; 2], yaw_deg: f32, scale: f32) -> Result<usize, String> {
+/// `pos` = (x, Y relative to the step layer, z).
+pub fn place_entity_at(ed: &mut Editor, e: &Entry, pos: [f32; 3], yaw_deg: f32, scale: f32) -> Result<usize, String> {
     let q = quat_from_euler_deg(yaw_deg, 0.0, 0.0);
-    let r = ed.add_entity(&e.rel, [xz[0], 0.0, xz[1]], q, [scale; 3], Some((e.lo, e.hi)));
+    let r = ed.add_entity(&e.rel, pos, q, [scale; 3], Some((e.lo, e.hi)));
     r.map_err(|x| x.0)?;
     Ok(ed.mcl.entities.len() - 1)
 }
@@ -633,13 +634,12 @@ impl App {
         let aspect = (rect.width() / rect.height().max(1.0)).max(0.1);
         let (nx, ny) = ((p.x - rect.left()) / rect.width() * 2.0 - 1.0, 1.0 - (p.y - rect.top()) / rect.height() * 2.0);
         let (o, d) = self.cam.ray(nx, ny, aspect);
-        crate::view3d::pick_terrain(self.doc.as_ref()?.mcl(), o, d).map(|(_, h)| h)
+        crate::view3d::pick_terrain(self.doc.as_ref()?.surface(), o, d).map(|(_, h)| h)
     }
 
     fn browser_ghost(&self, rel: &str, hit: [f32; 3]) -> Option<Ghost> {
         let e = self.browser.index.as_ref()?.find(rel)?;
-        let m = self.doc.as_ref()?.mcl();
-        let g = crate::xform::client_height(m, hit[0], hit[2]);
+        let g = self.doc.as_ref()?.surface().height(hit[0], hit[2]);
         let (yaw, sc) = self.browser.pend;
         Some(Ghost { key: key_of(&e.rel), name: e.rel.clone(), pos: [hit[0], g, hit[2]], quat: quat_from_euler_deg(yaw, 0.0, 0.0), scale: [sc; 3], lo: e.lo, hi: e.hi })
     }
@@ -712,7 +712,9 @@ impl App {
         let Some(e) = self.browser.index.as_ref().and_then(|i| i.find(rel)).cloned() else { return };
         let (yaw, sc) = self.browser.pend;
         let Some(doc) = self.doc.as_mut() else { return };
-        match place_entity(doc.ed_mut(), &e, [hit[0], hit[2]], yaw, sc) {
+        // the model stands on the visible ground; Y is stored relative to the step layer, which can lie above it
+        let rel_y = -doc.surface().step(doc.mcl(), hit[0], hit[2]);
+        match place_entity_at(doc.ed_mut(), &e, [hit[0], rel_y, hit[2]], yaw, sc) {
             Ok(id) => {
                 doc.changed = true;
                 self.selected = Some(id);
@@ -787,7 +789,7 @@ mod tests {
         let before = ed.mcl.stuffs.len();
         let e = idx.find("Object\\snow\\n_y04.ebm").unwrap().clone();
         assert_eq!(e.rel, "Object\\snow\\N_y04.EBM", "index paths are relative to Data\\Object");
-        let id = place_entity(&mut ed, &e, [1000.0, 1200.0], 90.0, 1.5).unwrap();
+        let id = place_entity_at(&mut ed, &e, [1000.0, 0.0, 1200.0], 90.0, 1.5).unwrap();
         assert_eq!(ed.mcl.stuffs.len(), before + 1);
         let names = table(&ed);
         assert_eq!(names.last().unwrap(), "Object\\snow\\N_y04.EBM", "no doubled Object\\Object prefix");
@@ -800,7 +802,7 @@ mod tests {
         assert_eq!(ed.data_dir.as_deref(), Some(d.as_path()));
         // placing it again re-uses the entry (any letter case), one entity more, no second table entry
         let again = idx.find("OBJECT/SNOW/N_Y04.EBM").unwrap().clone();
-        place_entity(&mut ed, &again, [2000.0, 1200.0], 0.0, 1.0).unwrap();
+        place_entity_at(&mut ed, &again, [2000.0, 0.0, 1200.0], 0.0, 1.0).unwrap();
         assert_eq!(ed.mcl.stuffs.len(), before + 1);
         assert_eq!(ed.mcl.entities.iter().filter(|x| x.stuff as usize == before).count(), 2);
         let _ = std::fs::remove_dir_all(&d);
@@ -813,8 +815,8 @@ mod tests {
         let (u0, _) = ed.undo_depth();
         let (n_stuff, n_ent) = (ed.mcl.stuffs.len(), ed.mcl.entities.len());
         let e = idx.find("Object\\test\\house.EBM").unwrap().clone();
-        place_entity(&mut ed, &e, [500.0, 500.0], 0.0, 1.0).unwrap();
-        place_entity(&mut ed, &e, [900.0, 500.0], 45.0, 1.0).unwrap();
+        place_entity_at(&mut ed, &e, [500.0, 0.0, 500.0], 0.0, 1.0).unwrap();
+        place_entity_at(&mut ed, &e, [900.0, 0.0, 500.0], 45.0, 1.0).unwrap();
         assert_eq!((ed.mcl.stuffs.len(), ed.mcl.entities.len()), (n_stuff, n_ent + 2));
         assert_eq!(ed.undo_depth().0, u0 + 2);
         ed.undo().unwrap();
@@ -823,7 +825,7 @@ mod tests {
         assert_eq!(ed.mcl.entities.len(), n_ent);
         // a new model's table entry disappears with its undo step
         let n = idx.find("Object\\snow\\N_y04.EBM").unwrap().clone();
-        place_entity(&mut ed, &n, [500.0, 500.0], 0.0, 1.0).unwrap();
+        place_entity_at(&mut ed, &n, [500.0, 0.0, 500.0], 0.0, 1.0).unwrap();
         assert_eq!(ed.mcl.stuffs.len(), n_stuff + 1);
         ed.undo().unwrap();
         assert_eq!((ed.mcl.stuffs.len(), ed.mcl.entities.len()), (n_stuff, n_ent));
@@ -835,7 +837,7 @@ mod tests {
         let (d, _) = setup("place_bad");
         let mut ed = Editor::new(tiny_mcl());
         let bad = Entry { rel: "Object\\x\\none.EBM".into(), lower: "object\\x\\none.ebm".into(), kind: Kind::Mesh, size: 0, mtime: 0, tris: 0, lo: [0.0; 3], hi: [1.0; 3], err: None };
-        let r = place_entity(&mut ed, &bad, [f32::NAN, 1.0], 0.0, 1.0);
+        let r = place_entity_at(&mut ed, &bad, [f32::NAN, 0.0, 1.0], 0.0, 1.0);
         assert!(r.is_err(), "non-finite positions are rejected");
         let _ = std::fs::remove_dir_all(&d);
     }

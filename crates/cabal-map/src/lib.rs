@@ -9,6 +9,7 @@ pub mod ground;
 pub mod group;
 pub mod mcl;
 pub mod place;
+pub mod surface;
 pub mod new_map;
 pub mod paint_tex;
 pub mod render;

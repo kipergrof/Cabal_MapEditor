@@ -35,7 +35,7 @@ pub fn validate_with(mcl: &Mcl, opts: &CheckOptions) -> Vec<Issue> {
                 }
             }
         }
-        v.push(fact(format!("terrain mesh vertices on grid points: {}, Y differs from the height grid: {} (some exist in the original files)", y_total, y_off)));
+        v.push(fact(format!("terrain mesh vertices on grid points: {}, Y differs from the stored step-layer grid: {} (stepable raise, see docs/mcl-format.md)", y_total, y_off)));
     }
     if let Some(t) = opts.tmap {
         if mcl.attr.len() == A_DIM * A_DIM && t.diff_blocked(&mcl.attr).is_empty() {

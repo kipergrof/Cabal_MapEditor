@@ -4,6 +4,7 @@ use cabal_map::dxt;
 use cabal_map::ground::{self, Combine, Ground};
 use cabal_map::edit::Editor;
 use cabal_map::mcl::*;
+use cabal_map::surface::Surface;
 use cabal_map_tools::{call_tool, Config, Sessions};
 use eframe::egui::{self, ColorImage, TextureHandle, TextureOptions};
 use serde_json::{json, Value};
@@ -47,6 +48,10 @@ pub struct Doc {
     pub attr_tex: Option<TextureHandle>,
     pub shade_tex: Option<TextureHandle>,
     pub feet: Vec<EntFoot>,
+    /// visual ground heights (mesh vertex Y), refreshed with the document
+    surface: Surface,
+    /// cells (cx, cz) with a corner whose step layer is above the visual surface
+    pub step_cells: Vec<(u8, u8)>,
     pub stuff_names: Vec<String>,
     pub thumbs: Vec<Option<TextureHandle>>,
 }
@@ -102,6 +107,8 @@ impl Doc {
             attr_tex: None,
             shade_tex: None,
             feet: Vec::new(),
+            surface: Surface { h: Vec::new() },
+            step_cells: Vec::new(),
             stuff_names: Vec::new(),
             thumbs: Vec::new(),
         };
@@ -142,6 +149,16 @@ impl Doc {
         self.changed = false;
         self.ver += 1;
         let mcl = &self.sess.sessions[&self.id].ed.mcl;
+        self.surface = Surface::of(mcl);
+        self.step_cells.clear();
+        for cx in 0..A_DIM {
+            for cz in 0..A_DIM {
+                let up = |x: usize, z: usize| mcl.hget(x, z) - self.surface.at(x, z) > 1.0;
+                if up(cx, cz) || up(cx + 1, cz) || up(cx, cz + 1) || up(cx + 1, cz + 1) {
+                    self.step_cells.push((cx as u8, cz as u8));
+                }
+            }
+        }
         for j in 0..BLOCKS {
             let h = hash_bytes(&mcl.color_maps[j]);
             if h != self.hashes.color[j] || self.block_tex[j].is_none() {
@@ -182,14 +199,15 @@ impl Doc {
                 None => self.attr_tex = Some(ctx.load_texture("attr", img, TextureOptions::NEAREST)),
             }
         }
-        let hh = hash_f32s(&mcl.height);
+        let hh = hash_f32s(&self.surface.h);
         if hh != self.hashes.height || self.shade_tex.is_none() {
             self.hashes.height = hh;
             // hillshade from the height gradient along the (1,1) diagonal; 0.5 = flat
             let mut px = vec![egui::Color32::TRANSPARENT; A_DIM * A_DIM];
             for cz in 0..A_DIM {
                 for cx in 0..A_DIM {
-                    let d = mcl.hget(cx, cz) - mcl.hget(cx + 1, cz + 1) + 0.5 * (mcl.hget(cx + 1, cz) - mcl.hget(cx, cz + 1));
+                    let sf = &self.surface;
+                    let d = sf.at(cx, cz) - sf.at(cx + 1, cz + 1) + 0.5 * (sf.at(cx + 1, cz) - sf.at(cx, cz + 1));
                     let s = (0.5 + d / 160.0).clamp(0.0, 1.0);
                     let v = (s * 255.0) as u8;
                     px[cz * A_DIM + cx] = egui::Color32::from_rgba_unmultiplied(v, v, v, 255);
@@ -263,13 +281,18 @@ impl Doc {
         self.thumbs[i].clone()
     }
 
-    /// Ground height under world (x, z): bilinear on the height grid.
+    /// Step-layer height under world (x, z): what the client adds to an entity's Y and what characters stand on.
     pub fn ground(&self, x: f32, z: f32) -> f32 {
         ground_height(self.mcl(), x, z)
     }
+
+    /// Visual ground (see `cabal_map::surface`): the surface that is drawn, picked and measured.
+    pub fn surface(&self) -> &Surface {
+        &self.surface
+    }
 }
 
-/// Terrain height as the client computes it.
+/// Step-layer height as the client computes it (walking, entity base). The drawn ground is `Doc::surface`.
 pub fn ground_height(m: &Mcl, x: f32, z: f32) -> f32 {
     crate::xform::client_height(m, x, z)
 }
