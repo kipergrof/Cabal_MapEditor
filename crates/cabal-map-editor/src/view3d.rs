@@ -139,7 +139,7 @@ pub fn pick_entity_box(m: &Mcl, e: &Placed, o: V3, d: V3) -> Option<f32> {
         Some(s) => (s.vmin, s.vmax),
         None => ([-50.0, 0.0, -50.0], [50.0, 100.0, 50.0]),
     };
-    let g = xform::client_height(m, e.pos[0], e.pos[2]);
+    let g = xform::base_height(m, e.stuff, e.pos[0], e.pos[2]);
     let base = [e.pos[0], e.pos[1] + g, e.pos[2]];
     let inv = [-e.rot[0], -e.rot[1], -e.rot[2], e.rot[3]];
     let lo_ = rotate(inv, sub3(o, base));
@@ -167,7 +167,7 @@ pub fn pick_entity_box(m: &Mcl, e: &Placed, o: V3, d: V3) -> Option<f32> {
 
 /// Ray vs the loaded triangles of an entity (ray moved into model space; `t` stays comparable because the map is affine).
 pub fn pick_entity_mesh(m: &Mcl, e: &Placed, mesh: &crate::models::PickMesh, o: V3, d: V3) -> Option<f32> {
-    let g = xform::client_height(m, e.pos[0], e.pos[2]);
+    let g = xform::base_height(m, e.stuff, e.pos[0], e.pos[2]);
     pick_placed_mesh([e.pos[0], e.pos[1] + g, e.pos[2]], e.rot, e.scale, mesh, o, d)
 }
 
@@ -248,7 +248,7 @@ fn sub3(a: V3, b: V3) -> V3 {
 }
 
 fn box_lines(out: &mut Vec<LineVert>, m: &Mcl, e: &Placed, col: [f32; 4]) {
-    let g = ground_height(m, e.pos[0], e.pos[2]);
+    let g = xform::base_height(m, e.stuff, e.pos[0], e.pos[2]);
     let mut c = box_corners(m, e);
     for p in c.iter_mut() {
         p[1] += g;
@@ -362,7 +362,7 @@ impl App {
         let doc = self.doc.as_ref()?;
         let m = doc.mcl();
         let e = m.entities.get(id)?;
-        let origin = self.ms_group_origin().unwrap_or([e.pos[0], e.pos[1] + xform::client_height(m, e.pos[0], e.pos[2]), e.pos[2]]);
+        let origin = self.ms_group_origin().unwrap_or([e.pos[0], e.pos[1] + xform::base_height(m, e.stuff, e.pos[0], e.pos[2]), e.pos[2]]);
         let eye = self.cam.eye();
         let dist = ((origin[0] - eye[0]).powi(2) + (origin[1] - eye[1]).powi(2) + (origin[2] - eye[2]).powi(2)).sqrt();
         let len = (dist * 0.16).clamp(120.0, 6000.0);
@@ -405,7 +405,7 @@ impl App {
         }
         if std::mem::take(&mut self.cam.focus_sel) {
             if let Some(e) = self.selected.and_then(|i| doc.mcl().entities.get(i)) {
-                let c = [e.pos[0], e.pos[1] + ground_height(doc.mcl(), e.pos[0], e.pos[2]), e.pos[2]];
+                let c = [e.pos[0], e.pos[1] + xform::base_height(doc.mcl(), e.stuff, e.pos[0], e.pos[2]), e.pos[2]];
                 self.cam.dist = 1800.0;
                 match self.cam.mode {
                     CamMode::Orbit => self.cam.target = c,
@@ -741,6 +741,8 @@ impl App {
         let tex = r3d.render(rs, &Frame { size_px, globals: g, lines: &lines, top_lines: &top, frustum: frustum(&rows), eye, fwd: self.cam.fwd(), selected: self.selected, hover });
         if r3d.busy {
             ui.ctx().request_repaint();
+        } else if r3d.animating() {
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(16));
         } else if r3d.water.animating() {
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
         }

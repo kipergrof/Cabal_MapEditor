@@ -28,6 +28,8 @@ mod sel_panel;
 mod render3d;
 mod texbrush;
 mod thumbs;
+mod fx_models;
+mod fx_ui;
 mod xform;
 mod water_gpu;
 mod water_ui;

@@ -1,5 +1,7 @@
 //! CABAL Online `.ebm` mesh loader. Format spec: `tools/map_editor/docs/ebm-format.md`.
+pub mod anim;
 pub mod billboard;
+pub mod fx;
 pub mod index;
 pub mod obj;
 pub mod parse;
@@ -8,6 +10,8 @@ pub mod raster;
 pub mod testdata;
 pub mod tex;
 
+pub use anim::{Animator, Clip, Track};
+pub use fx::Fx;
 pub use parse::{Bone, Ebm, Header, MeshNode, RawMaterial, Skin, Vertex};
 pub use billboard::Billboard;
 pub use tex::TextureRgba;
@@ -121,6 +125,23 @@ pub enum AlphaMode {
     Additive,
     /// SS_ALPHA2: SRCCOLOR / INVSRCALPHA, no z-write.
     BlendColor,
+}
+
+impl AlphaMode {
+    /// Client rule on the effective `SS_*` bits (first match wins), shared by every stuff kind.
+    pub fn from_styles(s: u32) -> AlphaMode {
+        if s & ss::RADIATING != 0 {
+            AlphaMode::Additive
+        } else if s & ss::ALPHA2 != 0 {
+            AlphaMode::BlendColor
+        } else if s & ss::ALPHA != 0 {
+            AlphaMode::Blend
+        } else if s & (ss::COLORKEYED | ss::ALPHATEST) != 0 {
+            AlphaMode::AlphaTest
+        } else {
+            AlphaMode::Opaque
+        }
+    }
 }
 
 /// Second texture layer (`TextureIndex1`/`Operation`) and special env flags.

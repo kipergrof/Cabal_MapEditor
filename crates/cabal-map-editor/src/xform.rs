@@ -10,6 +10,13 @@
 pub use cabal_map::place::{client_height, place_point, V3};
 use cabal_map::mcl::*;
 
+/// Height added to an object's `pos.y`: the terrain height, except for glass plates, which lie on the map's reflect plane
+/// (their `pos.y` is 0 on every shipped map and the plates sit in a grid over water-level areas).
+pub fn base_height(m: &Mcl, stuff: i32, x: f32, z: f32) -> f32 {
+    let glass = usize::try_from(stuff).ok().and_then(|i| m.stuffs.get(i)).is_some_and(|s| s.name.len() >= 4 && s.name[s.name.len() - 4..].eq_ignore_ascii_case(b".gls"));
+    if glass { m.header.reflect_level } else { client_height(m, x, z) }
+}
+
 /// World AABB of a model-space box (8 transformed corners).
 #[cfg(test)]
 pub fn world_bounds(pos: V3, rot: [f32; 4], scale: V3, ground: f32, lo: V3, hi: V3) -> (V3, V3) {

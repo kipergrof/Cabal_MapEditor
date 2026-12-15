@@ -450,7 +450,7 @@ impl App {
         let m = d.mcl();
         let mask = self.ms_mask(false);
         let items = m.entities.iter().enumerate().filter(|(i, _)| mask[*i]).map(|(i, e)| {
-            let g = ground_height(m, e.pos[0], e.pos[2]);
+            let g = crate::xform::base_height(m, e.stuff, e.pos[0], e.pos[2]);
             let mut c = box_corners(m, e);
             for p in c.iter_mut() {
                 p[1] += g;
@@ -777,7 +777,7 @@ impl App {
         for id in self.ms.sel.ids() {
             let Some(e) = m.entities.get(id) else { continue };
             let col = if Some(id) == primary { [1.0, 0.9, 0.2, 1.0] } else { [1.0, 0.55, 0.1, 1.0] };
-            let g = ground_height(m, e.pos[0], e.pos[2]);
+            let g = crate::xform::base_height(m, e.stuff, e.pos[0], e.pos[2]);
             let mut c = box_corners(m, e);
             for p in c.iter_mut() {
                 p[1] += g;

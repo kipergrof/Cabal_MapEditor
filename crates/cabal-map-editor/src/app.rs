@@ -891,6 +891,7 @@ impl App {
                 ui.selectable_value(&mut self.tab, Tab::Map3D, "3D view");
                 ui.selectable_value(&mut self.tab, Tab::Map2D, "2D map");
                 ui.checkbox(&mut self.problems.open, "Problems panel");
+                crate::fx_ui::view_menu(ui, &mut self.rsettings, self.r3d.as_ref().map_or(0, |r| r.stats.anim_models));
             });
         });
     }
@@ -993,7 +994,7 @@ impl App {
             ui.heading("3D models");
             let rs = &mut self.rsettings;
             ui.checkbox(&mut rs.models, "Load .ebm / .ebs models (off = boxes)");
-            ui.checkbox(&mut rs.show_unsupported, "Show unsupported objects as boxes").on_hover_text("water, fx, particles, glass, groups ... are not drawn by this editor; the toggle shows their stuff bounds as muted boxes");
+            ui.checkbox(&mut rs.show_unsupported, "Show unsupported objects as boxes").on_hover_text("water, fx, particles, glass, groups ... are not drawn by this editor; the toggle shows their stuff bounds as muted boxes (effects and glass have their own toggle in the View menu)");
             ui.checkbox(&mut rs.cull_small, "Cull sub-pixel objects");
             ui.add(egui::Slider::new(&mut rs.draw_distance, 2000.0..=60000.0).logarithmic(true).text("draw distance"));
             ui.add(egui::Slider::new(&mut rs.gpu_budget_mb, 64..=4096).logarithmic(true).text("GPU MB"));

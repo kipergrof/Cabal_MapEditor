@@ -45,7 +45,7 @@ impl App {
             400 => {
                 let Some((start, goal)) = self.walk_pick_cells() else {
                     self.st_check(false, "walk: no walkable start/goal pair near the map centre");
-                    self.st().step = 21;
+                    self.st().step = 500;
                     return;
                 };
                 self.tab = Tab::Map3D;
@@ -134,7 +134,7 @@ impl App {
                 self.walk_leave();
                 let (before, now) = (self.walk.probe.before.unwrap_or_default(), self.walk_cam_state());
                 self.st_check(!self.walk.active && before.iter().zip(&now).all(|(a, b)| (a - b).abs() < 1e-3), "walk: leaving restores the editor camera");
-                self.st().step = 21;
+                self.st().step = 500;
             }
             _ => self.st().step = 24,
         }

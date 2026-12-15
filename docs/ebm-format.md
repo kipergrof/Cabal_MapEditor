@@ -94,13 +94,33 @@ The client picks the class by extension; `StuffKind::from_path` mirrors it and `
 
 Unique `.ebm` referenced: 2712 (all exist on disk). `.ech` is not referenced by any map. The `Object/Billboard/` folder holds `.ebs` sprites (130 in the tree) plus one `.ebm` (`cylinder_4.EBM`, parses as a normal mesh).
 
-## Skeleton / skin / animation (parsed, not rendered)
+## Skeleton / skin / animation (`cabal_ebm::anim`)
 
-Bones, skin influences (`MeshNode::skin`, per bone: vertex ids + weights) and animation blocks are parsed strictly but only the bind pose is exposed. Skinning in the client is D3D indexed vertex blending. 601 tree models (436 map-referenced) carry animation data; typical use: swinging doors, flags, trees. No attempt is made to evaluate keys. Animation keys of v0x3ED are pre-multiplied by `parentTM` only in the legacy (< 0x3EE) path.
+Derived from the file data only; checked against the tree of a 2011-era client (3757 files, 601 with animation data, 477 with an animation that moves drawable vertices, 258 of them skinned) and an EP39 tree (9936 files, 1159 animated, 671 skinned). Map-referenced animated models: 436 (276 rigid with zero bones, 149 skinned).
+
+- Vertices are stored in the bind pose in model space. A skin block lists per bone the vertex ids and weights (weights per vertex are normalised on use). Bone `node_tm_inverse` is the inverse of the bind world transform.
+- Animation block: per clip a name and a list of node tracks (name, `i32` position keys of 16 B `time,x,y,z`, `i32` rotation keys of 20 B `time,x,y,z,w`). Tracks bind by name to a bone or a mesh node. Key times are seconds (spacing 1/15 s; clips of 2 to 25 s). Playback loops over `0..last key`.
+- Pose matrix of a key = `R(conj q) * T(pos)` in the row-vector (D3DX) convention: the stored quaternion is the inverse rotation. Without the conjugate skinned characters tear apart; with it edge lengths are kept. Keys are interpolated linearly (position) and by shortest-arc slerp (rotation); a missing channel falls back to the bind transform.
+- Vertex transform: `v * node_tm_inverse * world_tm(t)`; at the bind pose this is the identity. Skinned vertices blend the matrices of their bones; rigid nodes (zero bones, 276 of the map-referenced animated models) use the node's own track.
+- Key space depends on the version: v0x3ED keys are relative to the parent node (2612 of 2612 bone tracks with a parent fit that, none fit world space), so `world(t) = local(t) * world(parent)(t)`, also for mesh nodes whose `parent` points at a bone or another node; v0x3EF / v0x3F1 keys are world transforms (4426 + 380 tracks fit, one does not). v0x3F0 is assumed to be world (no sample).
+- Data defects that are tolerated: NaN vertices or NaN `node_tm_inverse` in a few shipped files (the node stays at its bind pose), a truncated file, and in the EP39 tree four v0x3F1 files (`lost_1_floor*` of one world) whose bone block is missing.
+- `0x3EE` files carry compressed animation blobs; none with animations ships in either tree, so they are not decoded (the model draws in its bind pose).
+- Not verified: the clip the original player picks (the editor uses the first clip that moves a drawable vertex) and its playback speed (taken as real time), animation of bounds (model bounds are not recomputed over the sweep).
+
+## Effect and glass kinds
+
+Header: the usual 38 B block (`reserved` is junk for these kinds) followed by kind specific data. `cabal_ebm::Fx` reads what the editor needs; everything else is left alone.
+
+- `.gls` glass, 50 B: header (bounds +-500 on x / z, +-1 on y), `f32 1000`, `f32 1000`, 4 unknown bytes (`00 00 00 2a`). A plate is 1000 x 1000 units. In the maps the entity height is 0 and the plates lie on the map's reflect level (not on the terrain), in a 1000-unit grid. Maps with glass: 6 of 31.
+- `.efx` (type 6, version 0x3EB, styles e.g. 0x10CC = additive): `f32`, datastr (empty in map objects), 12 B, `u16` key count, datastr main file (path relative to the data folder, normally an `.ebm` in `object\object\object_fx`), then key structs that are not decoded (the stride varies). The editor draws the main file with the header's blend bits.
+- `.eps` particle / `.els` lightmap: header, datastr name, `i32` length + embedded DDS texture, parameters (not decoded). Drawn as a textured quad (crossed vertical quads for particles, a horizontal one for lightmaps).
+- `.egs` group / `.efk` flock: member paths are found by scanning length-prefixed strings; the editor draws up to 6 members. `.mfx` is a header followed by a datastr `.ebm` path.
+- Blend rule from the styles: RADIATING = additive, ALPHA2 = blend colour, ALPHA = alpha blend, COLORKEYED / ALPHATEST = alpha test, else opaque (`AlphaMode::from_styles`).
+- Not decoded: emitter parameters, effect key structs, glass tint / refraction. Glass is a fixed translucent blue-white quad.
 
 ## Known unsupported / unverified
 
-- Animation evaluation, skinning, `layer2` blending, env/reflection and distortion materials, lightmap stage, lighting, fog.
+- `layer2` blending, env/reflection and distortion materials, lightmap stage, lighting, fog, particle simulation, 0x3EE compressed animation.
 - Mip levels > 0 and cube/volume DDS; JPEG textures (none exist).
 - Model bounds of animated models are not recomputed over the animation sweep.
 - No writer; the crate is read-only.

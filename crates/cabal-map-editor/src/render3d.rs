@@ -11,6 +11,7 @@ use cabal_map::mcl::*;
 use eframe::egui;
 use eframe::egui_wgpu::RenderState;
 use eframe::wgpu::{self, util::DeviceExt};
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -18,6 +19,7 @@ use std::time::Instant;
 
 mod thumb;
 pub use thumb::Ghost;
+mod anim;
 
 const COLOR_FMT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const DEPTH_FMT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
@@ -263,6 +265,14 @@ struct GpuModel {
     parts: Vec<GpuPart>,
     binds: Vec<wgpu::BindGroup>,
     has_blend: bool,
+    /// Present for animated models: the vertex buffer is rewritten while they play.
+    anim: Option<AnimGpu>,
+}
+
+pub(crate) struct AnimGpu {
+    pub data: Arc<models::AnimData>,
+    /// True while the vertex buffer holds the bind pose.
+    pub rest: Cell<bool>,
 }
 
 enum Slot {
@@ -298,6 +308,14 @@ pub struct RenderSettings {
     pub max_loads: usize,
     pub cull_small: bool,
     pub show_unsupported: bool,
+    /// draw effect / glass objects (`.efx .eps .els .egs .efk .mfx .gls`) as static translucent stand-ins
+    pub show_effects: bool,
+    /// play model animations (CPU skinning); off = bind pose exactly as before
+    pub animate: bool,
+    pub anim_speed: f32,
+    pub anim_paused: bool,
+    /// vertices skinned per frame at most; farther models freeze on their last pose
+    pub anim_budget: usize,
     /// false = boxes only (no model loading)
     pub models: bool,
     /// wait for the GPU after submit so frame times include it (benchmark only)
@@ -308,7 +326,7 @@ pub struct RenderSettings {
 
 impl Default for RenderSettings {
     fn default() -> Self {
-        RenderSettings { draw_distance: 14000.0, gpu_budget_mb: 768, max_loads: 4, cull_small: true, show_unsupported: false, models: true, bench_wait: false, env: Default::default() }
+        RenderSettings { draw_distance: 14000.0, gpu_budget_mb: 768, max_loads: 4, cull_small: true, show_unsupported: false, show_effects: true, animate: true, anim_speed: 1.0, anim_paused: false, anim_budget: 120_000, models: true, bench_wait: false, env: Default::default() }
     }
 }
 
@@ -330,6 +348,10 @@ pub struct Stats {
     pub frame_ms: f32,
     /// last build of the ground texture array (CPU decode + mips)
     pub ground_ms: f32,
+    /// animated models posed this frame, their vertices, CPU time in ms
+    pub anim_models: usize,
+    pub anim_verts: usize,
+    pub anim_ms: f32,
 }
 
 pub struct ModelRow {
@@ -420,6 +442,9 @@ pub struct Renderer3D {
     ghost: Option<thumb::GhostGpu>,
     thumb_target: Option<thumb::ThumbTarget>,
     pub env: crate::env_gpu::EnvGpu,
+    /// Animation clock in seconds (advances in `render` unless paused).
+    pub anim_clock: f32,
+    last_render: Option<Instant>,
 }
 
 fn make_texture(device: &wgpu::Device, queue: &wgpu::Queue, w: u32, h: u32, rgba: &[u8]) -> wgpu::Texture {
@@ -636,6 +661,8 @@ impl Renderer3D {
             busy: false,
             ghost: None,
             thumb_target: None,
+            anim_clock: 0.0,
+            last_render: None,
         }
     }
 
@@ -691,7 +718,11 @@ impl Renderer3D {
 
     /// True when the object is not drawn at all (non-geometry kind with the toggle off).
     pub fn is_hidden(&self, name: &str) -> bool {
-        !self.settings.show_unsupported && matches!(StuffKind::from_path(name), k if !matches!(k, StuffKind::Mesh | StuffKind::Billboard | StuffKind::Unknown))
+        match StuffKind::from_path(name) {
+            StuffKind::Mesh | StuffKind::Billboard | StuffKind::Unknown => false,
+            k if cabal_ebm::fx::is_effect_kind(k) => !self.settings.show_effects,
+            _ => !self.settings.show_unsupported,
+        }
     }
 
     pub fn stats_text(&self) -> String {
@@ -708,7 +739,7 @@ impl Renderer3D {
         for g in &self.groups {
             let n = g.recs.len();
             let (state, bytes, failed) = match self.slots.get(&g.key) {
-                Some(Slot::Ready { bytes, kind, .. }) => (format!("ok ({})", if *kind == ModelKind::Mesh { "mesh" } else { "billboard" }), *bytes, false),
+                Some(Slot::Ready { bytes, kind, .. }) => (format!("ok ({})", match kind { ModelKind::Mesh => "mesh", ModelKind::Effect => "effect", _ => "billboard" }), *bytes, false),
                 Some(Slot::Failed { reason, unsupported_kind }) => (reason.clone(), 0, !*unsupported_kind),
                 Some(Slot::Loading) => ("loading".into(), 0, false),
                 None if self.is_hidden(&g.name) => (format!("not geometry: {}", models::kind_label(g.kind)), 0, false),
@@ -806,15 +837,15 @@ impl Renderer3D {
         hash_f32s(&v)
     }
 
-    fn upload_geometry(&self, positions: &[[f32; 3]], normals: &[[f32; 3]], uvs: &[[f32; 2]], indices: &[u32]) -> (wgpu::Buffer, wgpu::Buffer) {
+    fn upload_geometry(&self, positions: &[[f32; 3]], normals: &[[f32; 3]], uvs: &[[f32; 2]], indices: &[u32], dynamic: bool) -> (wgpu::Buffer, wgpu::Buffer) {
         let verts: Vec<Vert> = positions.iter().enumerate().map(|(i, p)| Vert { pos: *p, nrm: normals.get(i).copied().unwrap_or([0.0, 1.0, 0.0]), uv: uvs.get(i).copied().unwrap_or([0.0, 0.0]) }).collect();
-        let vb = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: bytemuck::cast_slice(&verts), usage: wgpu::BufferUsages::VERTEX });
+        let vb = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: bytemuck::cast_slice(&verts), usage: if dynamic { wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST } else { wgpu::BufferUsages::VERTEX } });
         let ib = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: bytemuck::cast_slice(indices), usage: wgpu::BufferUsages::INDEX });
         (vb, ib)
     }
 
     fn upload_model(&self, m: &CpuModel) -> GpuModel {
-        let (vb, ib) = self.upload_geometry(&m.positions, &m.normals, &m.uvs, &m.indices);
+        let (vb, ib) = self.upload_geometry(&m.positions, &m.normals, &m.uvs, &m.indices, m.anim.is_some());
         let binds: Vec<wgpu::BindGroup> = m
             .textures
             .iter()
@@ -836,7 +867,7 @@ impl Renderer3D {
             })
             .collect();
         let parts: Vec<GpuPart> = m.parts.iter().map(|p| GpuPart { first: p.first_index, count: p.index_count, bind: p.texture, mode: p.mode }).collect();
-        GpuModel { vb, ib, has_blend: m.has_blend(), parts, binds }
+        GpuModel { vb, ib, has_blend: m.has_blend(), parts, binds, anim: m.anim.clone().map(|data| AnimGpu { data, rest: Cell::new(true) }) }
     }
 
     fn box_model(&self, lo: [f32; 3], hi: [f32; 3]) -> GpuModel {
@@ -853,8 +884,8 @@ impl Renderer3D {
             }
             indices.extend_from_slice(&[base, base + 1, base + 2, base + 1, base + 3, base + 2]);
         }
-        let (vb, ib) = self.upload_geometry(&positions, &normals, &uvs, &indices);
-        GpuModel { vb, ib, has_blend: false, binds: Vec::new(), parts: vec![GpuPart { first: 0, count: indices.len() as u32, bind: None, mode: AlphaMode::Opaque }] }
+        let (vb, ib) = self.upload_geometry(&positions, &normals, &uvs, &indices, false);
+        GpuModel { vb, ib, has_blend: false, anim: None, binds: Vec::new(), parts: vec![GpuPart { first: 0, count: indices.len() as u32, bind: None, mode: AlphaMode::Opaque }] }
     }
 
     /// Brings GPU data in line with the document (hash compares; only changed blocks / entities are re-uploaded).
@@ -975,7 +1006,7 @@ impl Renderer3D {
             let st = &m.stuffs[stuff as usize];
             let (lo, hi) = sane_bounds(st.vmin, st.vmax);
             // the client adds the terrain height under (x, z) to pos.y
-            let ground = xform::client_height(m, pos[0], pos[2]);
+            let ground = xform::base_height(m, stuff, pos[0], pos[2]);
             let mid = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0, (lo[2] + hi[2]) / 2.0];
             let centre = xform::place_point(pos, rot, scale, ground, mid);
             let ext = [(hi[0] - lo[0]) * scale[0].abs(), (hi[1] - lo[1]) * scale[1].abs(), (hi[2] - lo[2]) * scale[2].abs()];
@@ -1073,10 +1104,12 @@ impl Renderer3D {
         self.blend_draws.clear();
         let mut blend_cand: Vec<(f32, usize, u32)> = Vec::new();
         let mut want: Vec<(f32, String, String)> = Vec::new();
+        let mut anim_todo: Vec<(f32, String)> = Vec::new();
         let mut st = Stats { instances: self.recs.len(), evicted_total: self.stats.evicted_total, ..Default::default() };
         for (gi, g) in self.groups.iter().enumerate() {
             let slot = if s.models { self.slots.get(&g.key) } else { None };
-            let non_geometry = !matches!(g.kind, StuffKind::Mesh | StuffKind::Billboard | StuffKind::Unknown);
+            let is_fx = cabal_ebm::fx::is_effect_kind(g.kind);
+            let non_geometry = !matches!(g.kind, StuffKind::Mesh | StuffKind::Billboard | StuffKind::Unknown) && !is_fx;
             // (real model, box colour, hidden)
             let (real, box_col, hidden): (Option<(&GpuModel, ModelKind)>, [f32; 4], bool) = match slot {
                 Some(Slot::Ready { gpu, kind, .. }) => (Some((gpu, *kind)), [1.0; 4], false),
@@ -1090,7 +1123,7 @@ impl Renderer3D {
             if matches!(slot, Some(Slot::Ready { .. })) {
                 self.lru.touch(&g.key, self.frame_no);
             }
-            if hidden {
+            if hidden || (is_fx && !s.show_effects) {
                 st.hidden_unsupported += g.recs.len();
                 continue;
             }
@@ -1138,6 +1171,9 @@ impl Renderer3D {
             match real {
                 Some((gpu, _)) => {
                     st.drawn_mesh += count as usize;
+                    if gpu.anim.is_some() {
+                        anim_todo.push((near, g.key.clone()));
+                    }
                     if gpu.has_blend {
                         for i in start..start + count {
                             let p = insts[i as usize].pos;
@@ -1152,6 +1188,7 @@ impl Renderer3D {
                 }
             }
         }
+        self.animate_models(anim_todo, &mut st);
         // back-to-front blended instances (one instance per draw; the nearest 6000 are kept)
         blend_cand.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
         if blend_cand.len() > 6000 {
@@ -1212,6 +1249,7 @@ impl Renderer3D {
     pub fn render(&mut self, rs: &RenderState, f: &Frame) -> Option<egui::TextureId> {
         let t_frame = Instant::now();
         let size = (f.size_px.0.max(8), f.size_px.1.max(8));
+        self.advance_anim_clock();
         self.ensure_target(rs, size);
         self.prepare(f);
         self.queue.write_buffer(&self.globals_buf, 0, bytemuck::bytes_of(&f.globals));

@@ -14,6 +14,8 @@ use std::time::{Duration, Instant};
 mod multisel_selftest;
 #[path = "walk_selftest.rs"]
 mod walk_selftest;
+#[path = "fx_selftest.rs"]
+mod fx_selftest;
 
 pub struct SelfTest {
     shot_i_ms: usize,
@@ -733,6 +735,7 @@ impl App {
             }
             30..=32 => self.ms_selftest(ctx),
             400..=404 => self.walk_selftest(ctx),
+            500..=599 => self.fx_selftest(ctx),
             600 => {
                 // .map import: export the generated map (async, answered by the main loop), then open the .map
                 let dir = self.st().out.join("import_map");

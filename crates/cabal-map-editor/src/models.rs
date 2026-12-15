@@ -28,6 +28,8 @@ pub enum ModelKind {
     /// Quads that the client turns to face the camera (cylinder / sphere style).
     BillboardFacing,
     Billboard,
+    /// Static stand-in of an effect / glass object (`fx_models`).
+    Effect,
 }
 
 /// Triangle soup kept for picking after the GPU copy exists.
@@ -47,6 +49,17 @@ pub struct CpuModel {
     pub pick: Arc<PickMesh>,
     /// Estimated GPU bytes (vertices, indices, textures with mips).
     pub bytes: usize,
+    /// Skeletal / rigid animation of the first clip (`None` for static models and merged effects).
+    pub anim: Option<Arc<AnimData>>,
+}
+
+/// Animation of one model plus the vertex data that does not change while it plays.
+pub struct AnimData {
+    pub animator: cabal_ebm::Animator,
+    pub uvs: Vec<[f32; 2]>,
+    /// Bind pose (what the model looks like with animation off), model scale applied.
+    pub rest_pos: Vec<[f32; 3]>,
+    pub rest_nrm: Vec<[f32; 3]>,
 }
 
 impl CpuModel {
@@ -131,26 +144,37 @@ pub fn build_mips(w: u32, h: u32, rgba: &[u8]) -> Vec<Vec<u8>> {
     out
 }
 
-fn cpu_texture(t: &cabal_ebm::TextureRgba) -> CpuTexture {
+pub(crate) fn cpu_texture(t: &cabal_ebm::TextureRgba) -> CpuTexture {
     CpuTexture { w: t.width, h: t.height, mips: build_mips(t.width, t.height, &t.rgba) }
 }
 
-fn finish(positions: Vec<[f32; 3]>, normals: Vec<[f32; 3]>, uvs: Vec<[f32; 2]>, indices: Vec<u32>, parts: Vec<CpuPart>, textures: Vec<CpuTexture>, kind: ModelKind) -> CpuModel {
+pub(crate) fn finish(positions: Vec<[f32; 3]>, normals: Vec<[f32; 3]>, uvs: Vec<[f32; 2]>, indices: Vec<u32>, parts: Vec<CpuPart>, textures: Vec<CpuTexture>, kind: ModelKind) -> CpuModel {
     let tex_bytes: usize = textures.iter().map(|t| t.mips.iter().map(|m| m.len()).sum::<usize>()).sum();
     let bytes = positions.len() * 32 + indices.len() * 4 + tex_bytes;
     let pick = Arc::new(PickMesh { positions: positions.clone(), indices: indices.clone() });
-    CpuModel { positions, normals, uvs, indices, parts, textures, kind, pick, bytes }
+    CpuModel { positions, normals, uvs, indices, parts, textures, kind, pick, bytes, anim: None }
 }
 
 /// Decodes one model file. Pure function (no GPU); runs on the worker threads.
 pub fn load_model(data_dir: Option<&Path>, name: &str) -> Result<CpuModel, LoadError> {
     let fail = |s: String| LoadError { reason: s, unsupported_kind: false };
     let kind = StuffKind::from_path(name);
+    if cabal_ebm::fx::is_effect_kind(kind) {
+        let dir = data_dir.ok_or_else(|| fail("no Data directory known (File > Set model Data dir)".into()))?;
+        return crate::fx_models::load_effect(dir, name, kind);
+    }
     if !matches!(kind, StuffKind::Mesh | StuffKind::Billboard | StuffKind::Unknown) {
         return Err(LoadError { reason: format!("not geometry: {}", kind_label(kind)), unsupported_kind: true });
     }
     let dir = data_dir.ok_or_else(|| fail("no Data directory known (File > Set model Data dir)".into()))?;
     let path = model_path(&dir.join("Object"), name).ok_or_else(|| fail(format!("file not found under {}\\Object", dir.display())))?;
+    load_path(&path, kind)
+}
+
+/// Decodes a `.ebm` / `.ebs` file that is already located.
+pub(crate) fn load_path(path: &Path, kind: StuffKind) -> Result<CpuModel, LoadError> {
+    let fail = |s: String| LoadError { reason: s, unsupported_kind: false };
+    let path = path.to_path_buf();
     if kind == StuffKind::Billboard {
         let b = Billboard::load(&path).map_err(|e| fail(e.to_string()))?;
         let mesh = b.mesh();
@@ -200,7 +224,11 @@ pub fn load_model(data_dir: Option<&Path>, name: &str) -> Result<CpuModel, LoadE
         parts.push(CpuPart { first_index: indices.len() as u32, index_count: list.len() as u32, texture: tex, mode });
         indices.extend(list);
     }
-    Ok(finish(positions, normals, uvs, indices, parts, textures, ModelKind::Mesh))
+    // vertex order of the animator equals the concatenation above (same drawable-node filter as `static_meshes`)
+    let anim = cabal_ebm::Animator::new(&ebm).filter(|a| a.vertex_count() == positions.len()).map(|animator| Arc::new(AnimData { animator, uvs: uvs.clone(), rest_pos: positions.clone(), rest_nrm: normals.clone() }));
+    let mut m = finish(positions, normals, uvs, indices, parts, textures, ModelKind::Mesh);
+    m.anim = anim;
+    Ok(m)
 }
 
 struct Req {

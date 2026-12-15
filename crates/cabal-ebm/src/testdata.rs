@@ -125,6 +125,80 @@ pub fn mesh_ebm(version: u32, styles: u32, verts: &[[f32; 3]], tris: &[[u16; 3]]
     b
 }
 
+/// A skinned 2-bone strip with one animation (v0x3EF): rows at y = 0, 50, 100 (x = 0, 10), bone `b0` at the origin
+/// drives row 0, bone `b1` (pivot at y = 100) drives row 2, row 1 is shared 50/50. In clip `idle` (1 s) `b1` turns by
+/// a quarter turn about Z (stored quaternion (0, 0, sin 45, cos 45)); `b0` stays.
+pub fn skinned_strip_ebm() -> Vec<u8> {
+    let mut b = vec![3u8];
+    b.extend_from_slice(&0x3EFu32.to_le_bytes());
+    b.push(1);
+    b.extend_from_slice(&0u32.to_le_bytes());
+    f(&mut b, &[-100.0, 0.0, 0.0, 100.0, 100.0, 0.0]);
+    b.extend_from_slice(&100u32.to_le_bytes());
+    b.extend_from_slice(&SIG_MATERIAL.to_le_bytes());
+    b.extend_from_slice(&1u16.to_le_bytes());
+    f(&mut b, &[1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0]);
+    s(&mut b, "");
+    b.extend_from_slice(&0i32.to_le_bytes());
+    b.push(0);
+    f(&mut b, &[0.0, 0.0]);
+    b.extend_from_slice(&(-1i32).to_le_bytes());
+    b.push(0);
+    f(&mut b, &[0.0, 0.0]);
+    b.extend_from_slice(&0u32.to_le_bytes());
+    // bones: nodeTMInverse = inverse of the bind world transform (translation in row 3)
+    let mut inv1 = IDENT;
+    inv1[13] = -100.0;
+    b.extend_from_slice(&SIG_BONE.to_le_bytes());
+    b.extend_from_slice(&2u16.to_le_bytes());
+    for (name, parent, inv) in [("b0", -1i32, IDENT), ("b1", 0, inv1)] {
+        s(&mut b, name);
+        b.extend_from_slice(&parent.to_le_bytes());
+        f(&mut b, &inv);
+        f(&mut b, &IDENT);
+    }
+    b.extend_from_slice(&SIG_MESH.to_le_bytes());
+    b.extend_from_slice(&1u16.to_le_bytes());
+    s(&mut b, "strip");
+    f(&mut b, &IDENT);
+    f(&mut b, &IDENT);
+    b.extend_from_slice(&(-1i32).to_le_bytes());
+    b.push(0);
+    b.extend_from_slice(&6u16.to_le_bytes());
+    b.extend_from_slice(&4u16.to_le_bytes());
+    for (x, y) in [(0.0, 0.0), (10.0, 0.0), (0.0, 50.0), (10.0, 50.0), (0.0, 100.0), (10.0, 100.0)] {
+        f(&mut b, &[x, y, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0]);
+    }
+    for i in [0u16, 1, 2, 1, 3, 2, 2, 3, 4, 3, 5, 4] {
+        b.extend_from_slice(&i.to_le_bytes());
+    }
+    b.extend_from_slice(&SIG_SKIN.to_le_bytes());
+    b.extend_from_slice(&1u16.to_le_bytes());
+    for (verts, weights) in [([0u32, 1, 2, 3], [1.0f32, 1.0, 0.5, 0.5]), ([2, 3, 4, 5], [0.5, 0.5, 1.0, 1.0])] {
+        b.extend_from_slice(&4i32.to_le_bytes());
+        for v in verts {
+            b.extend_from_slice(&v.to_le_bytes());
+        }
+        f(&mut b, &weights);
+    }
+    b.extend_from_slice(&SIG_ANIM.to_le_bytes());
+    b.extend_from_slice(&1u16.to_le_bytes());
+    s(&mut b, "idle");
+    b.extend_from_slice(&2u16.to_le_bytes());
+    let h = std::f32::consts::FRAC_1_SQRT_2;
+    for (name, y, q1) in [("b0", 0.0f32, [0.0f32, 0.0, 0.0, 1.0]), ("b1", 100.0, [0.0, 0.0, h, h])] {
+        s(&mut b, name);
+        b.extend_from_slice(&2i32.to_le_bytes());
+        for t in [0.0f32, 1.0] {
+            f(&mut b, &[t, 0.0, y, 0.0]);
+        }
+        b.extend_from_slice(&2i32.to_le_bytes());
+        f(&mut b, &[0.0, 0.0, 0.0, 0.0, 1.0]);
+        f(&mut b, &[1.0, q1[0], q1[1], q1[2], q1[3]]);
+    }
+    b
+}
+
 /// A cross-style billboard with an embedded 32x32 DXT1 texture.
 pub fn tiny_ebs() -> Vec<u8> {
     let mut b = vec![3u8];

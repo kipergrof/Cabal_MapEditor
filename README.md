@@ -16,7 +16,8 @@ A 3D map editor for CABAL Online. It opens the game's `.mcl` map files, shows th
 
 ### Not supported
 
-- Animation and skinning (models are drawn in bind pose), water reflection/bump/texture (water is a flat translucent tinted surface, see below), particles/effects, glass, flocks, lightmap stage. Such objects are hidden or drawn as plain boxes (a layer toggle).
+- Water reflection/bump/texture (water is a flat translucent tinted surface, see below), particle simulation and effect emitters (effects and glass are static translucent stand-ins, see below), lightmap stage, compressed (v0x3EE) animations.
+- Animated models play their first animation looped on the CPU (rigid and skinned, only models on screen, nearest first within a vertex budget). View menu: **Animate models** (default on; off = exact bind pose), **Pause**, **time scale**, and **Effects and glass** (effect, particle, group, flock, lightmap and glass objects drawn as translucent additive / blended geometry after the opaque pass; they stay pickable and outlined). Format notes in `docs/ebm-format.md`.
 - Shadows are not drawn in the viewport; they can be baked into the colour maps (see "Baking shadows"). The baker is verified against original lightmaps, not in the game.
 - A `.map` with more than one terrain cell (none of the samples has one).
 - Anything that is not Windows x64 has not been built or tested.

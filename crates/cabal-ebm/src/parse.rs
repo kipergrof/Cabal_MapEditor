@@ -1,4 +1,5 @@
 //! Binary `.ebm` reader (see docs/ebm-format.md).
+use crate::anim::{Clip, Track};
 use crate::tex::{self, TextureRgba};
 use crate::{ss, AlphaMode, Error, Layer2, Material, ModelMesh, Result};
 use std::path::Path;
@@ -87,8 +88,10 @@ pub struct Ebm {
     pub raw_materials: Vec<RawMaterial>,
     pub bones: Vec<Bone>,
     pub nodes: Vec<MeshNode>,
-    /// (animation name, node count); keys are skipped but consumed.
+    /// (animation name, node count) per animation block.
     pub animations: Vec<(String, u16)>,
+    /// Decoded keys of the uncompressed animations (empty for 0x3EE blobs).
+    pub clips: Vec<Clip>,
     /// 0x3EE stores animations as D3DX compressed blobs.
     pub compressed_anims: bool,
     /// Bytes left after the animation block (0 for a strict parse).
@@ -97,13 +100,13 @@ pub struct Ebm {
     pub len: usize,
 }
 
-struct R<'a> {
-    b: &'a [u8],
-    p: usize,
+pub(crate) struct R<'a> {
+    pub(crate) b: &'a [u8],
+    pub(crate) p: usize,
 }
 
 impl<'a> R<'a> {
-    fn take(&mut self, n: usize, what: &'static str) -> Result<&'a [u8]> {
+    pub(crate) fn take(&mut self, n: usize, what: &'static str) -> Result<&'a [u8]> {
         if self.p.checked_add(n).is_none_or(|e| e > self.b.len()) {
             return Err(Error::Truncated { offset: self.p, what });
         }
@@ -111,22 +114,22 @@ impl<'a> R<'a> {
         self.p += n;
         Ok(s)
     }
-    fn u8(&mut self, w: &'static str) -> Result<u8> {
+    pub(crate) fn u8(&mut self, w: &'static str) -> Result<u8> {
         Ok(self.take(1, w)?[0])
     }
-    fn u16(&mut self, w: &'static str) -> Result<u16> {
+    pub(crate) fn u16(&mut self, w: &'static str) -> Result<u16> {
         Ok(u16::from_le_bytes(self.take(2, w)?.try_into().unwrap()))
     }
-    fn u32(&mut self, w: &'static str) -> Result<u32> {
+    pub(crate) fn u32(&mut self, w: &'static str) -> Result<u32> {
         Ok(u32::from_le_bytes(self.take(4, w)?.try_into().unwrap()))
     }
-    fn i32(&mut self, w: &'static str) -> Result<i32> {
+    pub(crate) fn i32(&mut self, w: &'static str) -> Result<i32> {
         Ok(self.u32(w)? as i32)
     }
-    fn f32(&mut self, w: &'static str) -> Result<f32> {
+    pub(crate) fn f32(&mut self, w: &'static str) -> Result<f32> {
         Ok(f32::from_bits(self.u32(w)?))
     }
-    fn f32s<const N: usize>(&mut self, w: &'static str) -> Result<[f32; N]> {
+    pub(crate) fn f32s<const N: usize>(&mut self, w: &'static str) -> Result<[f32; N]> {
         let mut o = [0f32; N];
         for v in o.iter_mut() {
             *v = self.f32(w)?;
@@ -134,7 +137,7 @@ impl<'a> R<'a> {
         Ok(o)
     }
     /// u16 length + bytes (`datastr`), CP949.
-    fn str(&mut self, w: &'static str) -> Result<String> {
+    pub(crate) fn str(&mut self, w: &'static str) -> Result<String> {
         let n = self.u16(w)? as usize;
         let s = self.take(n, w)?;
         Ok(encoding_rs::EUC_KR.decode(s).0.into_owned())
@@ -146,6 +149,26 @@ impl<'a> R<'a> {
             return Err(Error::BadMagic { offset: off, what: w, got });
         }
         Ok(())
+    }
+}
+
+impl Header {
+    /// The 38-byte common header shared by all stuff kinds (`.ebm`, `.efx`, `.gls`, ...).
+    pub fn parse(b: &[u8]) -> Result<Header> {
+        let mut r = R { b, p: 0 };
+        Header::read(&mut r)
+    }
+
+    pub(crate) fn read(r: &mut R) -> Result<Header> {
+        Ok(Header {
+            sign: r.u8("sign")?,
+            version: r.u32("version")?,
+            stuff_type: r.u8("stuff type")?,
+            styles: r.u32("styles")?,
+            vmin: r.f32s("vmin")?,
+            vmax: r.f32s("vmax")?,
+            reserved: r.u32("reserved")?,
+        })
     }
 }
 
@@ -172,15 +195,7 @@ impl Ebm {
 
     pub fn parse_lenient(b: &[u8]) -> Result<Ebm> {
         let mut r = R { b, p: 0 };
-        let header = Header {
-            sign: r.u8("sign")?,
-            version: r.u32("version")?,
-            stuff_type: r.u8("stuff type")?,
-            styles: r.u32("styles")?,
-            vmin: r.f32s("vmin")?,
-            vmax: r.f32s("vmax")?,
-            reserved: r.u32("reserved")?,
-        };
+        let header = Header::read(&mut r)?;
         if header.version < MIN_VERSION {
             // .ebs billboards: sign 3, stuff type 0, version 0x3E8/0x3E9
             if header.sign == 3 && header.stuff_type == 0 {
@@ -296,6 +311,7 @@ impl Ebm {
         r.magic(SIG_ANIM, "animation")?;
         let nanim = r.u16("animation count")? as usize;
         let mut animations = Vec::new();
+        let mut clips = Vec::new();
         let compressed = ver == 0x3EE;
         // 0x3EE writes a trailing word (animated bone count) even with zero animations;
         // the client only reads it when the count is non-zero but shipped files have it.
@@ -311,13 +327,21 @@ impl Ebm {
                     animations.push((name, 0));
                 } else {
                     let nn = r.u16("anim node count")?;
+                    let mut tracks = Vec::new();
                     for _ in 0..nn {
-                        r.str("anim node name")?;
+                        let tname = r.str("anim node name")?;
                         let np = r.i32("pos key count")?.max(0) as usize;
-                        r.take(np * 16, "pos keys")?; // D3DXKEY_VECTOR3: time + xyz
+                        let pb = r.take(np.saturating_mul(16), "pos keys")?; // D3DXKEY_VECTOR3: time + xyz
                         let nr = r.i32("rot key count")?.max(0) as usize;
-                        r.take(nr * 20, "rot keys")?; // D3DXKEY_QUATERNION: time + xyzw
+                        let rb = r.take(nr.saturating_mul(20), "rot keys")?; // D3DXKEY_QUATERNION: time + xyzw
+                        let f = |c: &[u8]| f32::from_le_bytes(c.try_into().unwrap());
+                        tracks.push(Track {
+                            name: tname,
+                            pos: pb.chunks_exact(16).map(|k| (f(&k[0..4]), [f(&k[4..8]), f(&k[8..12]), f(&k[12..16])])).collect(),
+                            rot: rb.chunks_exact(20).map(|k| (f(&k[0..4]), [f(&k[4..8]), f(&k[8..12]), f(&k[12..16]), f(&k[16..20])])).collect(),
+                        });
                     }
+                    clips.push(Clip { name: name.clone(), tracks });
                     animations.push((name, nn));
                 }
             }
@@ -328,6 +352,7 @@ impl Ebm {
             bones,
             nodes,
             animations,
+            clips,
             compressed_anims: compressed && nanim != 0,
             trailing: b.len() - r.p,
             len: b.len(),
@@ -348,18 +373,7 @@ impl Ebm {
     }
 
     pub fn alpha_mode(&self) -> AlphaMode {
-        let s = self.styles();
-        if s & ss::RADIATING != 0 {
-            AlphaMode::Additive
-        } else if s & ss::ALPHA2 != 0 {
-            AlphaMode::BlendColor
-        } else if s & ss::ALPHA != 0 {
-            AlphaMode::Blend
-        } else if s & (ss::COLORKEYED | ss::ALPHATEST) != 0 {
-            AlphaMode::AlphaTest
-        } else {
-            AlphaMode::Opaque
-        }
+        AlphaMode::from_styles(self.styles())
     }
 
     /// Uniform model scale from the header (`Reserved`/100), 1.0 when unset.
