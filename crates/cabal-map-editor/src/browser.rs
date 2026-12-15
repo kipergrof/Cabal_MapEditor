@@ -95,6 +95,8 @@ pub struct Browser {
     pub btest: Option<crate::browser_test::BTest>,
     /// Test mode drives the thumbnail work list itself.
     pub grid_wants: bool,
+    /// Rows the grid stacked below each other last frame, and how many its height has room for (browser test).
+    pub grid_stacked: (usize, usize),
 }
 
 impl Default for Browser {
@@ -144,6 +146,7 @@ impl Browser {
             pointer_override: None,
             btest: None,
             grid_wants: true,
+            grid_stacked: (0, 0),
         }
     }
 
@@ -459,11 +462,12 @@ impl Browser {
         let n = self.filtered.len();
         let rows = n.div_ceil(cols);
         let mut visible = 0..0;
+        let mut tops: Vec<f32> = Vec::new();
         ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
-        egui::ScrollArea::vertical().id_salt("model_grid").auto_shrink([false, false]).show_rows(ui, CELL.y, rows, |ui, range| {
+        let area = egui::ScrollArea::vertical().id_salt("model_grid").auto_shrink([false, false]).show_rows(ui, CELL.y, rows, |ui, range| {
             visible = range.clone();
             for r in range {
-                ui.horizontal(|ui| {
+                let row = ui.horizontal(|ui| {
                     for c in 0..cols {
                         let k = r * cols + c;
                         if k >= n {
@@ -472,8 +476,11 @@ impl Browser {
                         self.cell_ui(ui, &idx, self.filtered[k]);
                     }
                 });
+                tops.push(row.response.rect.top());
             }
         });
+        tops.dedup_by(|a, b| (*a - *b).abs() < CELL.y * 0.5);
+        self.grid_stacked = (tops.len(), ((area.inner_rect.height() / (CELL.y + 4.0)).floor() as usize).min(rows));
         // what the workers should do next: the visible rows, then one row beyond each side
         let (a, b) = (visible.start.saturating_sub(1) * cols, ((visible.end + 1) * cols).min(n));
         let (v0, v1) = ((visible.start * cols).min(n), (visible.end * cols).min(n));
@@ -526,7 +533,8 @@ impl App {
                     egui::ScrollArea::both().id_salt("model_tree").show(ui, |ui| b.tree_ui(ui));
                 });
                 ui.separator();
-                b.grid_ui(ui);
+                // the scroll area inherits the layout: without this the rows would run off to the right
+                ui.vertical(|ui| b.grid_ui(ui));
             });
         });
         self.browser = b;

@@ -276,6 +276,8 @@ impl App {
                     let path = out.join(format!("panel_{tag}_ghost.png"));
                     let ok = std::fs::write(&path, &p).is_ok();
                     self.bt_check(ok, &format!("panel + ghost screenshot {}", path.display()));
+                    let (stacked, fit) = self.browser.grid_stacked;
+                    self.bt_check(stacked >= 2 && stacked >= fit, &format!("model grid stacks {stacked} rows, its height fits {fit}"));
                     self.bt_placement_check();
                     self.bt().wait = 8;
                     self.bt().stage = 8;

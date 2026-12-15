@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fix (#23): the model browser stacks its rows and fills the panel height; it showed only one row.
+
 ## 0.3.0
 
 - Fix (#19): a model can be click-selected while the camera is inside its bounding box (large buildings, walls, rocks). The triangles decide; a box with no loaded mesh only wins when nothing else, terrain included, is hit. Self-test checks it on the biggest loaded model.
