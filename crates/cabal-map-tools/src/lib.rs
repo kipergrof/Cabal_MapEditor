@@ -29,6 +29,7 @@ pub mod style_tools;
 pub mod texpaint;
 mod scatter_tool;
 pub mod terrain_gen;
+pub mod heatmap;
 mod walk_tool;
 mod patterns_tool;
 
@@ -130,7 +131,7 @@ pub fn json_to_result(v: &Value) -> ToolResult {
 
 /// Tools that change the document (the GUI refuses them while "Allow AI edits" is off).
 pub fn is_edit_tool(name: &str) -> bool {
-    if style_tools::OWNS.contains(&name) || server::READ_ONLY.contains(&name) || environment::READ_ONLY.contains(&name) || minimap::READ_ONLY.contains(&name) || texpaint::READ_ONLY.contains(&name) || patterns_tool::READ_ONLY.contains(&name) {
+    if style_tools::OWNS.contains(&name) || server::READ_ONLY.contains(&name) || environment::READ_ONLY.contains(&name) || minimap::READ_ONLY.contains(&name) || texpaint::READ_ONLY.contains(&name) || patterns_tool::READ_ONLY.contains(&name) || heatmap::READ_ONLY.contains(&name) {
         return false;
     }
     !matches!(
@@ -341,6 +342,9 @@ impl Sessions {
         }
         if terrain_gen::OWNS.contains(&name) {
             return terrain_gen::call(self, name, &a);
+        }
+        if heatmap::OWNS.contains(&name) {
+            return heatmap::call(self, name, &a);
         }
         if name == "map_view" {
             server::preload_overlays(self, &a);
@@ -1008,6 +1012,7 @@ pub fn tool_defs(attached: bool) -> Vec<Value> {
     v.extend(scatter_tool::tool_defs());
     v.extend(patterns_tool::tool_defs());
     v.extend(terrain_gen::tool_defs());
+    v.extend(heatmap::tool_defs());
     if attached {
         for t in v.iter_mut() {
             if t["name"] == "map_view" {
