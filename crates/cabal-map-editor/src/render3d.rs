@@ -426,6 +426,8 @@ pub struct Renderer3D {
     inst_cap: usize,
     draws: Vec<DrawItem>,
     blend_draws: Vec<(DrawModel, u32)>,
+    /// Leading `blend_draws` that lie below the water plane (drawn before the water).
+    blend_under: usize,
     pub settings: RenderSettings,
     frame_no: u64,
     last_ver: u64,
@@ -647,6 +649,7 @@ impl Renderer3D {
             inst_cap: 0,
             draws: Vec::new(),
             blend_draws: Vec::new(),
+            blend_under: 0,
             settings,
             frame_no: 0,
             last_ver: u64::MAX,
@@ -1105,7 +1108,8 @@ impl Renderer3D {
         let mut insts: Vec<Inst> = Vec::with_capacity(self.recs.len().min(65536));
         self.draws.clear();
         self.blend_draws.clear();
-        let mut blend_cand: Vec<(f32, usize, u32)> = Vec::new();
+        self.blend_under = 0;
+        let mut blend_cand: Vec<(f32, usize, u32, f32)> = Vec::new();
         let mut want: Vec<(f32, String, String)> = Vec::new();
         let mut anim_todo: Vec<(f32, String)> = Vec::new();
         let mut st = Stats { instances: self.recs.len(), evicted_total: self.stats.evicted_total, ..Default::default() };
@@ -1180,7 +1184,7 @@ impl Renderer3D {
                     if gpu.has_blend {
                         for i in start..start + count {
                             let p = insts[i as usize].pos;
-                            blend_cand.push(((p[0] - eye[0]).powi(2) + (p[1] - eye[1]).powi(2) + (p[2] - eye[2]).powi(2), gi, i));
+                            blend_cand.push(((p[0] - eye[0]).powi(2) + (p[1] - eye[1]).powi(2) + (p[2] - eye[2]).powi(2), gi, i, p[1]));
                         }
                     }
                     self.draws.push(DrawItem { model: DrawModel::Real(g.key.clone()), start, count });
@@ -1197,8 +1201,16 @@ impl Renderer3D {
         if blend_cand.len() > 6000 {
             blend_cand.drain(..blend_cand.len() - 6000);
         }
-        for (_, gi, i) in blend_cand {
-            self.blend_draws.push((DrawModel::Real(self.groups[gi].key.clone()), i));
+        // blended models under the water plane go first so the translucent water covers them; the rest is drawn after the water
+        // (their depth writes would otherwise punch holes into it)
+        let plane = self.water.plane_y().unwrap_or(f32::NEG_INFINITY);
+        for under in [true, false] {
+            for &(_, gi, i, _) in blend_cand.iter().filter(|c| (c.3 < plane) == under) {
+                self.blend_draws.push((DrawModel::Real(self.groups[gi].key.clone()), i));
+            }
+            if under {
+                self.blend_under = self.blend_draws.len();
+            }
         }
         want.retain(|w| w.0 < f32::MAX);
         want.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
@@ -1288,17 +1300,34 @@ impl Renderer3D {
                     }
                 }
             }
+            let model_of = |m: &DrawModel| -> Option<&GpuModel> {
+                match m {
+                    DrawModel::Real(k) => match self.slots.get(k) {
+                        Some(Slot::Ready { gpu, .. }) => Some(gpu),
+                        _ => None,
+                    },
+                    DrawModel::Box(k) => self.boxes.get(k),
+                }
+            };
+            // blended / additive models, back to front; additive and colour blend do not write depth
+            let draw_blend = |pass: &mut wgpu::RenderPass<'_>, list: &[(DrawModel, u32)]| {
+                for (m, i) in list {
+                    let Some(gm) = model_of(m) else { continue };
+                    pass.set_vertex_buffer(0, gm.vb.slice(..));
+                    pass.set_index_buffer(gm.ib.slice(..), wgpu::IndexFormat::Uint32);
+                    for p in gm.parts.iter().filter(|p| is_blend(p.mode)) {
+                        pass.set_pipeline(match p.mode {
+                            AlphaMode::Additive => &self.pipe_add,
+                            AlphaMode::BlendColor => &self.pipe_blend_color,
+                            _ => &self.pipe_blend,
+                        });
+                        pass.set_bind_group(1, p.bind.and_then(|b| gm.binds.get(b)).unwrap_or(&self.white), &[]);
+                        pass.draw_indexed(p.first..p.first + p.count, 0, *i..*i + 1);
+                    }
+                }
+            };
             if let Some(ib) = &self.inst_buf {
                 pass.set_vertex_buffer(1, ib.slice(..));
-                let model_of = |m: &DrawModel| -> Option<&GpuModel> {
-                    match m {
-                        DrawModel::Real(k) => match self.slots.get(k) {
-                            Some(Slot::Ready { gpu, .. }) => Some(gpu),
-                            _ => None,
-                        },
-                        DrawModel::Box(k) => self.boxes.get(k),
-                    }
-                };
                 // pass 1/2: opaque, then alpha-tested (depth write on)
                 for (pipe, mode) in [(&self.pipe_opaque, AlphaMode::Opaque), (&self.pipe_test, AlphaMode::AlphaTest)] {
                     pass.set_pipeline(pipe);
@@ -1317,28 +1346,20 @@ impl Renderer3D {
                         }
                     }
                 }
-                // pass 3: blended / additive, back to front; additive and colour blend do not write depth
-                for (m, i) in &self.blend_draws {
-                    let Some(gm) = model_of(m) else { continue };
-                    pass.set_vertex_buffer(0, gm.vb.slice(..));
-                    pass.set_index_buffer(gm.ib.slice(..), wgpu::IndexFormat::Uint32);
-                    for p in gm.parts.iter().filter(|p| is_blend(p.mode)) {
-                        pass.set_pipeline(match p.mode {
-                            AlphaMode::Additive => &self.pipe_add,
-                            AlphaMode::BlendColor => &self.pipe_blend_color,
-                            _ => &self.pipe_blend,
-                        });
-                        pass.set_bind_group(1, p.bind.and_then(|b| gm.binds.get(b)).unwrap_or(&self.white), &[]);
-                        pass.draw_indexed(p.first..p.first + p.count, 0, *i..*i + 1);
-                        calls += 1;
-                    }
-                }
+                draw_blend(&mut pass, &self.blend_draws[..self.blend_under]);
+                calls += self.blend_under;
             }
-            // translucent water after everything opaque / blended; group 0 must be rebound for the line pipelines
+            // translucent water after everything opaque and the blended models below its plane; group 0 must be rebound afterwards
             if self.water.present() {
                 self.water.draw(&mut pass);
                 pass.set_bind_group(0, &self.bind0, &[]);
+                pass.set_bind_group(2, &self.ground_bind, &[]);
                 calls += 1;
+            }
+            if self.inst_buf.is_some() {
+                pass.set_vertex_buffer(1, self.inst_buf.as_ref().unwrap().slice(..));
+                draw_blend(&mut pass, &self.blend_draws[self.blend_under..]);
+                calls += self.blend_draws.len() - self.blend_under;
             }
             self.draw_ghost(&mut pass);
             for (buf, n, pipe) in [(&lines, f.lines.len(), &self.line_pipe), (&top_lines, f.top_lines.len(), &self.top_line_pipe)] {

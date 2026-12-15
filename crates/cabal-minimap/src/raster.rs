@@ -114,13 +114,15 @@ fn paint_water(img: &mut Canvas, mcl: &Mcl) {
     let col = w.rgba();
     let tint = [col[0] * 255.0 * 1.2, col[1] * 255.0 * 1.2, col[2] * 255.0 * 1.2];
     let alpha = (col[3] * 1.1).min(0.8);
+    // rounding outwards makes neighbouring rectangles share a pixel row/column: tint every pixel once or the seam shows as a darker line
+    let mut done = vec![false; img.w * img.h];
     for r in w.union_rects() {
         let (px0, px1) = (((r[0] / CELL) * ppc).floor().max(0.0) as usize, (((r[2] / CELL) * ppc).ceil() as usize).min(img.w));
         let (py0, py1) = (((r[1] / CELL) * ppc).floor().max(0.0) as usize, (((r[3] / CELL) * ppc).ceil() as usize).min(img.h));
         for y in py0..py1 {
             for x in px0..px1 {
                 let h = objects::terrain_height(mcl, (x as f32 + 0.5) / ppc * CELL, (y as f32 + 0.5) / ppc * CELL);
-                if h < r[4] {
+                if h < r[4] && !std::mem::replace(&mut done[y * img.w + x], true) {
                     let mut p = img.get(x, y);
                     blend(&mut p, tint, alpha);
                     img.set(x, y, p);

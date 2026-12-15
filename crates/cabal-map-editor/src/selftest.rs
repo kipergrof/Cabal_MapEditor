@@ -16,6 +16,8 @@ mod multisel_selftest;
 mod walk_selftest;
 #[path = "fx_selftest.rs"]
 mod fx_selftest;
+#[path = "water_selftest.rs"]
+mod water_selftest;
 
 pub struct SelfTest {
     shot_i_ms: usize,
@@ -859,12 +861,13 @@ impl App {
                     }
                     let ex = cabal_map::terrain_mesh::extract_layers(self.doc.as_ref().unwrap().mcl());
                     self.st_check(ex.layers.tile1.iter().all(|&t| t == 0), "texture brush: undo removes the strokes");
-                    self.st().step = 600;
+                    self.st().step = 800;
                 }
             }
             30..=32 => self.ms_selftest(ctx),
             400..=404 => self.walk_selftest(ctx),
             500..=599 => self.fx_selftest(ctx),
+            800..=899 => self.water_selftest(ctx),
             600 => {
                 // .map import: export the generated map (async, answered by the main loop), then open the .map
                 let dir = self.st().out.join("import_map");
