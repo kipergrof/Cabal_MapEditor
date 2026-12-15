@@ -202,6 +202,20 @@ impl ServerWorld {
         true
     }
 
+    /// Replaces the content of the loaded file `name` (recovered edits) as one undoable step; the loaded-from
+    /// bytes stay as they were, so the file counts as changed.
+    pub fn replace_file(&mut self, name: &str, bytes: &[u8]) -> Result<(), String> {
+        if ![&self.mmap, &self.npc, &self.warp].into_iter().flatten().any(|f| f.name == name) {
+            return Err(format!("{} is not loaded for world {}", name, self.world));
+        }
+        self.begin();
+        for f in [&mut self.mmap, &mut self.npc, &mut self.warp].into_iter().flatten().filter(|f| f.name == name) {
+            f.scp = Scp::parse(bytes);
+        }
+        self.refresh();
+        Ok(())
+    }
+
     pub fn dirty_files(&self) -> Vec<&ServerFile> {
         [&self.mmap, &self.npc, &self.warp].into_iter().flatten().filter(|f| f.dirty()).collect()
     }

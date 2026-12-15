@@ -1,5 +1,7 @@
 //! CABAL map editor GUI: 2D/3D `.mcl` editing plus the live MCP control endpoint.
 mod app;
+mod autosave;
+mod autosave_ui;
 mod bake_ui;
 mod autofill_ui;
 mod brush;

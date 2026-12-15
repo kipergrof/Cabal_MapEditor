@@ -48,6 +48,11 @@ pub struct ServerUi {
 }
 
 impl ServerUi {
+    /// True once `srv_tick` has tried to load the server data of the open map (successfully or not).
+    pub fn loaded_once(&self) -> bool {
+        self.loaded_key.is_some()
+    }
+
     pub fn new(world_override: Option<u32>) -> ServerUi {
         ServerUi { world_override, ..Default::default() }
     }
@@ -121,12 +126,12 @@ fn sev_rank(s: Severity) -> u8 {
 }
 
 impl App {
-    fn srv_world(&self) -> Option<&ServerWorld> {
+    pub(crate) fn srv_world(&self) -> Option<&ServerWorld> {
         let d = self.doc.as_ref()?;
         d.sess.sessions.get(&d.id)?.server.as_ref()
     }
 
-    fn srv_world_mut(&mut self) -> Option<&mut ServerWorld> {
+    pub(crate) fn srv_world_mut(&mut self) -> Option<&mut ServerWorld> {
         let d = self.doc.as_mut()?;
         d.sess.sessions.get_mut(&d.id)?.server.as_mut()
     }

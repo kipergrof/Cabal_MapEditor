@@ -23,6 +23,7 @@ pub mod minimap;
 pub mod server;
 pub mod modeldb;
 pub mod new_map;
+mod recover;
 pub mod settings;
 pub mod texpaint;
 mod walk_tool;

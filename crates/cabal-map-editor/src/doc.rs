@@ -87,6 +87,32 @@ impl Doc {
         Ok(d)
     }
 
+    /// A recovered copy as an unsaved document with its original name. When the original file is still there the
+    /// document is opened from it, so Changes and Save As compare against it; the original is never written.
+    pub fn recovered(original: &Path, name: &str, mcl: Mcl, cfg: Config, ctx: &egui::Context) -> Result<Doc, String> {
+        let opened = if original.is_file() { Doc::open(original, cfg.clone(), ctx).ok() } else { None };
+        let from_original = opened.is_some();
+        let mut d = match opened {
+            Some(d) => d,
+            None => {
+                let mut sess = Sessions::new(cfg);
+                sess.open_recovered(mcl.clone(), original.to_path_buf());
+                Doc::from_session(sess, original.to_path_buf(), name.to_string(), ctx)?
+            }
+        };
+        let mut mcl = mcl;
+        // the header md5 field is recomputed for the name the map is saved under
+        mcl.loaded_digest = if from_original { d.ed().mcl.loaded_digest } else { None };
+        d.ed_mut().mcl = mcl;
+        d.name = name.to_string();
+        d.unsaved = true;
+        d.modified = true;
+        d.changed = true;
+        d.refresh(ctx);
+        d.modified = true;
+        Ok(d)
+    }
+
     fn from_session(sess: Sessions, path: PathBuf, name: String, ctx: &egui::Context) -> Result<Doc, String> {
         let id = sess.last.clone().ok_or("open failed")?;
         let mut d = Doc {

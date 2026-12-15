@@ -169,6 +169,7 @@ pub struct App {
     pub autofill: crate::autofill_ui::AutofillState,
     pub browser: crate::browser::Browser,
     pub walk: crate::walk::WalkMode,
+    pub auto: crate::autosave_ui::Autosave,
 }
 
 fn recent_file() -> PathBuf {
@@ -293,7 +294,9 @@ impl App {
             autofill: Default::default(),
             browser: crate::browser::Browser::new(),
             walk: Default::default(),
+            auto: crate::autosave_ui::Autosave::new(o.self_test.is_none(), &ctx),
         };
+        app.autosave_open_dialog(true);
         if first_run && !o.test_mode && o.self_test.is_none() && o.file.is_none() {
             app.settings_open(true);
         }
@@ -328,6 +331,8 @@ impl App {
 
     /// Makes `d` the current document and resets everything that belongs to the previous one.
     pub fn adopt_doc(&mut self, d: Doc) {
+        self.autosave_leave_doc();
+        self.autosave_new_doc();
         self.doc = Some(d);
         self.selected = None;
         self.press = None;
@@ -386,7 +391,7 @@ impl App {
         }
         rfd::MessageDialog::new()
             .set_title("Unsaved changes")
-            .set_description("The map has unsaved changes (the file on disk is never overwritten; use Save As). Discard them?")
+            .set_description("The map has unsaved changes (the file on disk is never overwritten; use Save As). Discard them? A recovery copy is kept for 7 days (File > Recover...).")
             .set_buttons(rfd::MessageButtons::YesNo)
             .show()
             == rfd::MessageDialogResult::Yes
@@ -415,13 +420,18 @@ impl App {
         doc.unsaved = false;
         doc.modified = !doc.ed().diff().is_empty();
         self.last_saved = Some(out.to_path_buf());
+        self.autosave_saved();
         Ok(o.into_iter().filter_map(|x| if let Out::Text(t) = x { Some(t) } else { None }).collect::<Vec<_>>().join("\n"))
     }
 
     pub fn action_save_as_now(&mut self) {
         let Some(doc) = &self.doc else { return };
         let _ = std::fs::create_dir_all(&self.cfg.workspace);
-        let name = doc.name.clone();
+        let mut name = doc.name.clone();
+        // never offer the original file as the target
+        if self.cfg.workspace.join(&name) == doc.path {
+            name = format!("{}_recovered.mcl", name.trim_end_matches(".mcl"));
+        }
         let dlg = rfd::FileDialog::new().set_title("Save As (never the opened file)").set_directory(&self.cfg.workspace).set_file_name(name).add_filter("CABAL map", &["mcl"]);
         if let Some(p) = dlg.save_file() {
             match self.save_to(&p) {
@@ -529,6 +539,11 @@ impl App {
             }
             return;
         }
+        if self.test_mode && (tool == "autosave_offers" || tool == "autosave_restore") {
+            let r = self.autosave_test_tool(ctx, &tool, &args);
+            let _ = reply.send(result_json(r.and_then(text_ok)));
+            return;
+        }
         if tool == "map_new" {
             let r = self.ai_new_map(ctx, &args);
             self.log_ai(&tool, &log_args, r.is_ok(), r.as_ref().map(|s| s.as_str()).unwrap_or_else(|e| e.as_str()));
@@ -622,6 +637,14 @@ impl App {
                     if let (Ok(_), Some(o)) = (&r, log_args.get("out_path").and_then(|v| v.as_str())) {
                         let p = PathBuf::from(o);
                         self.last_saved = Some(if p.is_absolute() { p } else { self.cfg.workspace.join(p) });
+                        self.autosave_saved();
+                    }
+                }
+                let mut r = r;
+                if tool == "map_info" {
+                    let line = self.autosave_info_line();
+                    if let Ok(o) = r.as_mut() {
+                        o.push(Out::Text(line));
                     }
                 }
                 let note = match &r {
@@ -819,6 +842,13 @@ impl App {
                         }
                     });
                 });
+                if ui.button("Recover...").on_hover_text("Recovery copies of a crashed session and of discarded changes").clicked() {
+                    ui.close();
+                    self.autosave_open_dialog(false);
+                    if self.auto.dlg.is_none() {
+                        self.say("nothing to recover", false);
+                    }
+                }
                 ui.separator();
                 let has = self.doc.is_some();
                 if ui.add_enabled(has, egui::Button::new("Save As...  (Ctrl+S)")).clicked() {
@@ -945,6 +975,7 @@ impl App {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 self.problems_badge(ui);
                 ui.separator();
+                self.autosave_status(ui);
                 ui.checkbox(&mut self.allow_ai, "Allow AI edits").on_hover_text("Off: the MCP link may only read (view/list/validate); edit tools return an error");
                 match &self.control {
                     Some(c) => ui.label(RichText::new(format!("AI link 127.0.0.1:{}", c.port)).weak()),
@@ -1404,6 +1435,10 @@ impl App {
 }
 
 impl eframe::App for App {
+    fn on_exit(&mut self) {
+        self.autosave_exit();
+    }
+
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let mut jobs = Vec::new();
         if let Some(c) = &self.control {
@@ -1467,6 +1502,7 @@ impl eframe::App for App {
             }
         }
         self.srv_tick();
+        self.autosave_tick(&ctx);
         self.set_title(&ctx);
         self.ms_frame(&ctx);
         self.hotkeys(&ctx);
@@ -1507,6 +1543,7 @@ impl eframe::App for App {
         self.settings_ui(&ctx);
         self.problems_save_dialog(&ctx);
         self.autofill_ui(&ctx);
+        self.autosave_dialog(&ctx);
         self.selftest_tick(&ctx);
         if self.doc.as_ref().map_or(false, |d| d.changed) {
             ctx.request_repaint();

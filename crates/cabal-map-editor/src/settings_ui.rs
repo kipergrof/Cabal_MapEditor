@@ -13,6 +13,7 @@ pub struct Draft {
     pub textures: String,
     pub samples: String,
     pub protected: String,
+    pub autosave: String,
     pub first_run: bool,
     pub error: Option<String>,
 }
@@ -36,6 +37,7 @@ impl Draft {
             textures: txt(&s.map_texture_dir),
             samples: txt(&s.map_samples_dir),
             protected: s.protected_dirs.iter().map(|p| p.to_string_lossy().into_owned()).collect::<Vec<_>>().join("\n"),
+            autosave: s.autosave_minutes_or_default().to_string(),
             first_run,
             error: None,
         }
@@ -50,6 +52,7 @@ impl Draft {
             map_texture_dir: opt(&self.textures),
             map_samples_dir: opt(&self.samples),
             protected_dirs: self.protected.lines().filter_map(opt).collect(),
+            autosave_minutes: self.autosave.trim().parse().ok(),
         }
     }
 }
@@ -109,6 +112,11 @@ impl App {
             row(ui, "Editor Data folder", &mut d.serpent, "enables File > Export to Serpent workspace");
             row(ui, "Texture library   ", &mut d.textures, "MapTexture folder of the original editor");
             row(ui, "Sample .map folder", &mut d.samples, "folder with original .map files");
+            ui.horizontal(|ui| {
+                ui.label("Autosave every");
+                ui.add(egui::TextEdit::singleline(&mut d.autosave).desired_width(40.0));
+                ui.label("minutes (0 = off): recovery copies of unsaved changes, never over your files");
+            });
             ui.separator();
             ui.label("Protected folders (never written to; the Data folder and the folder of an opened map are always protected), one per line:");
             ui.add(egui::TextEdit::multiline(&mut d.protected).desired_rows(2).desired_width(520.0));

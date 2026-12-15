@@ -31,6 +31,9 @@ pub struct Settings {
     /// Server `Data` folder (`Warp.scp`, `Mobs.scp`, `Data_World/worldN-*.scp`); enables the spawn/NPC/warp layers. Read only.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub server_data_dir: Option<PathBuf>,
+    /// Minutes between recovery copies of unsaved changes; `0` switches autosave off (default 2).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub autosave_minutes: Option<u32>,
 }
 
 pub fn config_path() -> PathBuf {
@@ -104,6 +107,9 @@ impl Settings {
         if let Some(v) = p("CABAL_SERVER_DATA") {
             self.server_data_dir = Some(v);
         }
+        if let Some(v) = get("CABAL_MAP_AUTOSAVE_MINUTES").and_then(|v| v.trim().parse().ok()) {
+            self.autosave_minutes = Some(v);
+        }
         if let Some(v) = get("CABAL_MAP_PROTECTED") {
             self.protected_dirs.extend(v.split(';').filter(|s| !s.trim().is_empty()).map(PathBuf::from));
         }
@@ -117,6 +123,10 @@ impl Settings {
         });
         s.apply_env_with(&|k| std::env::var(k).ok());
         s
+    }
+
+    pub fn autosave_minutes_or_default(&self) -> u32 {
+        self.autosave_minutes.unwrap_or(2)
     }
 
     pub fn workspace_or_default(&self) -> PathBuf {

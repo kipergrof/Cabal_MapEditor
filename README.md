@@ -48,6 +48,7 @@ Precedence (highest first): command-line flags, environment variables, config fi
 | `serpent_data_dir` | `CABAL_SERPENT_DATA` | `--serpent-data` | `Data` folder of the original editor's workspace; enables "Export to Serpent workspace" (hidden when unset) |
 | `map_texture_dir` | `CABAL_MAP_TEXTURES` | `--textures` | Original editor texture library; lets `.map` export reuse existing texture files |
 | `map_samples_dir` | `CABAL_MAP_SAMPLES` | `--samples` | Folder of original `.map` files; supplies per-texture parameters for `.map` export |
+| `autosave_minutes` | `CABAL_MAP_AUTOSAVE_MINUTES` | | Minutes between recovery copies of unsaved changes (default 2, `0` = off); also in File > Settings |
 | `protected_dirs` | `CABAL_MAP_PROTECTED` (`;`-separated) | `--protect` (repeatable) | Extra folders that are never written to |
 
 Example:
@@ -243,6 +244,17 @@ MCP: `map_autofill_blocked` (`rect` / `block` / `entities`, `band`, `min_cover`,
     cabal-map minimap --survey "D:\Games\Cabal\Data" [--worlds 1,2] [--search] [--fit-tone]
 
 Not drawn: effects (`.efx`, `.eps`), billboards, water animation and shadows; the original images of a few dungeon worlds are painted schematics that no render reproduces.
+
+## Autosave and crash recovery
+
+While the open map (or its pending server edits) has changes that are not saved, the editor writes a recovery copy every 2 minutes (File > Settings, or `autosave_minutes`; 0 = off), only when something changed since the last copy and never in the middle of a brush stroke or drag. The UI thread only clones the map (about 4 ms on a 10 MB map); serialising and the disk write run on a worker thread.
+
+- **Where**: `%LOCALAPPDATA%\cabal-map-editor\autosave\`, never beside the opened file and never over it. Each copy is written to a temp file, flushed and renamed; a small `.json` (original path, name, world number, time, whether server edits exist, sizes, checksums) is written last and marks the copy complete. The last 5 copies per document are kept.
+- **Server edits**: spawns, NPCs and warps are held in memory until `server_save`; the changed `.scp` files are stored in the copy (`.srv`) and applied again when the server data of the restored map loads (as one undoable step). If no server data folder is configured the status bar says they were not applied; they stay in the copy until the map is saved.
+- **Sessions**: every editor holds a locked marker file for as long as it runs, so a crashed or killed editor is told apart from one that is still running. Several editors can run at once; an editor only offers copies of dead sessions and never touches a live one's.
+- **On start**, copies of a dead session open a dialog (map, time, size, kind): **Restore** opens the copy as an unsaved map with its original name (diff and Changes compare against the original file when it still exists), **Delete** (asks twice) removes it, **Later** keeps it. Truncated or damaged copies are skipped with a message; an older intact copy of the same map is offered instead. Undo history is not recovered. Save As never defaults to the original file name in its folder.
+- **After a save** the document's copies are removed. When you close or replace a document with unsaved changes and choose "Discard", the last state is kept for 7 days and listed under **File > Recover...**.
+- The status bar shows the time of the last copy, or the error (disk full, no access) in red; `map_info` reports the autosave state.
 
 ## Safety model
 

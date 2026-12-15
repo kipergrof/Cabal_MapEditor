@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Autosave and crash recovery (#26): recovery copies of unsaved changes every 2 minutes (setting `autosave_minutes`, 0 = off) under the local app data folder, written on a worker thread via temp file + rename, last 5 per document, only when changed and never mid-stroke. Pending server spawn/NPC/warp edits are stored too and re-applied on restore. Live and crashed editor sessions are told apart by locked marker files; on start a dialog offers Restore / Delete / Later for copies of dead sessions, damaged copies are skipped with a message. Saving removes the copies; discarding unsaved changes keeps the last state for 7 days under File > Recover.... Status bar shows the last autosave or the error; `map_info` reports the state. New `Editor::in_stroke`, `ServerWorld::replace_file`, `Sessions::open_recovered`.
 - Fix (#23): the model browser stacks its rows and fills the panel height; it showed only one row.
 
 ## 0.3.0

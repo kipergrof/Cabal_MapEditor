@@ -209,6 +209,11 @@ impl Editor {
         (self.undo_stack.len(), self.redo_stack.len())
     }
 
+    /// True between `begin_stroke` and `end_stroke`.
+    pub fn in_stroke(&self) -> bool {
+        self.in_stroke
+    }
+
     /// Groups all edits until `end_stroke` into one undo step (brush drags).
     pub fn begin_stroke(&mut self) {
         self.begin();
