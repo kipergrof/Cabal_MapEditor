@@ -39,6 +39,7 @@ mod patterns_tool;
 pub mod spawn_brush;
 pub mod generation_brief;
 pub mod critique;
+pub mod place_group;
 
 const MAX_VIEW: u32 = 1280;
 
@@ -362,6 +363,9 @@ impl Sessions {
         }
         if critique::OWNS.contains(&name) {
             return critique::call(self, name, &a);
+        }
+        if place_group::OWNS.contains(&name) {
+            return place_group::call(self, name, &a);
         }
         if terrain_gen::OWNS.contains(&name) {
             return terrain_gen::call(self, name, &a);
@@ -1051,6 +1055,7 @@ pub fn tool_defs(attached: bool) -> Vec<Value> {
     v.extend(patterns_tool::tool_defs());
     v.extend(generation_brief::tool_defs());
     v.extend(critique::tool_defs());
+    v.extend(place_group::tool_defs());
     v.extend(terrain_gen::tool_defs());
     v.extend(heatmap::tool_defs());
     v.extend(spawn_brush::tool_defs());

@@ -1,4 +1,5 @@
 //! CABAL `.mcl` map model, editing operations, rendering and validation.
+pub mod arrange;
 pub mod check;
 pub mod dxt;
 pub mod edit;

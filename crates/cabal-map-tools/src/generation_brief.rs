@@ -405,6 +405,7 @@ pub fn brief(lib: &Library, habits: &BTreeMap<String, Habit>, style: &str, donor
     s += "\n";
 
     s += "## Points of interest (one per region, on the region plaza)\n";
+    s += "Build each one with map_place_group: an anchor model at the region centre and the other models by relation (around, along, against, front, near), clear=true on cluttered ground. Never type coordinates object by object: studies on AI scene layout found that no better than random placement. Pick the models from a kit below (they really stand together) and give every region its own theme.\n";
     s += &format!("Region centres (cells): {}\n", lay.centres.iter().map(|c| format!("[{:.0},{:.0}]", c[0], c[1])).collect::<Vec<_>>().join(" "));
     if !kits.is_empty() {
         s += "Kits of the learned maps (copy: map_open the source map, prefab_save rect = example cell +-6, prefab_place at a region centre; use each kit once):\n";
@@ -446,7 +447,7 @@ pub fn brief(lib: &Library, habits: &BTreeMap<String, Habit>, style: &str, donor
     s += &format!("1. map_new donor={}\n", donor.map_or("<a real map of the style>".to_string(), |d| d.display().to_string()));
     s += "2. map_generate_terrain (any preset, e.g. desert-canyon: the settings override the landforms) with plan, settings, texture_stats_from = the donor\n";
     s += "3. map_validate + map_view overlays=blocked\n";
-    s += "4. border (styles without mountains), points of interest, then the four scatter passes, then map_autofill_blocked\n";
+    s += "4. border (styles without mountains), points of interest (map_place_group), then the four scatter passes, then map_autofill_blocked\n";
     s += "5. map_bake_shadows; map_save\n";
     s += &format!("6. map_critique (every object against the placement habits of the real maps) and patterns_score: read the findings, not the number. Learned from {} map(s), every range is narrow (a single map gives p10 = p90) and even a real map of the style scores low; fix the findings that point the same way several times.\n", m.maps.len());
 
