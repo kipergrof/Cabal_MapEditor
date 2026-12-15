@@ -45,13 +45,24 @@ fn with<R>(f: impl FnOnce(&mut Fx) -> R) -> R {
 
 /// Fraction of pixels whose colour differs by more than 2 in any channel (images of different size count as fully different).
 fn diff_fraction(a: &[u8], b: &[u8]) -> f64 {
+    diff_in(a, b, false)
+}
+
+/// Same, inside the middle half of the frame only, where the camera orbit puts the object under test.
+fn diff_centre(a: &[u8], b: &[u8]) -> f64 {
+    diff_in(a, b, true)
+}
+
+fn diff_in(a: &[u8], b: &[u8], centre: bool) -> f64 {
     let (Ok(a), Ok(b)) = (image::load_from_memory(a), image::load_from_memory(b)) else { return 1.0 };
     let (a, b) = (a.to_rgb8(), b.to_rgb8());
     if a.dimensions() != b.dimensions() {
         return 1.0;
     }
-    let n = a.pixels().zip(b.pixels()).filter(|(p, q)| (0..3).any(|k| p[k].abs_diff(q[k]) > 2)).count();
-    n as f64 / (a.width() * a.height()) as f64
+    let (w, h) = a.dimensions();
+    let (x0, x1, y0, y1) = if centre { (w / 4, w * 3 / 4, h / 4, h * 3 / 4) } else { (0, w, 0, h) };
+    let n = (y0..y1).flat_map(|y| (x0..x1).map(move |x| (x, y))).filter(|&(x, y)| (0..3).any(|k| a.get_pixel(x, y)[k].abs_diff(b.get_pixel(x, y)[k]) > 2)).count();
+    n as f64 / ((x1 - x0) * (y1 - y0)).max(1) as f64
 }
 
 impl App {
@@ -118,8 +129,25 @@ impl App {
         if let Some(i) = m.entities.iter().position(|e| kind_of(e) == Some(cabal_ebm::StuffKind::Glass)) {
             sites.push((("glass", i), ()));
         }
-        // an effect object whose referenced mesh resolves (most efx point at a mesh)
-        let fx_i = m.entities.iter().enumerate().position(|(_, e)| kind_of(e) == Some(cabal_ebm::StuffKind::Fx) && crate::models::load_model(Some(&dd), &names[e.stuff as usize]).map_or(false, |c| c.kind == crate::models::ModelKind::Effect && c.indices.len() >= 6 && c.indices.len() < 20000));
+        // effect stand-ins are additive: one with dark textures (wall glows in a black void) cannot change a pixel, so take
+        // the brightest sizeable one (texture luminance weighted by triangle count) that is neither tiny nor huge
+        let mut fx_best: Option<(f32, usize)> = None;
+        for (i, e) in m.entities.iter().enumerate().filter(|(_, e)| kind_of(e) == Some(cabal_ebm::StuffKind::Fx)) {
+            let Ok(c) = crate::models::load_model(Some(&dd), &names[e.stuff as usize]) else { continue };
+            if c.kind != crate::models::ModelKind::Effect || c.indices.len() < 6 || c.indices.len() >= 20000 {
+                continue;
+            }
+            let r = self.fx_geometry(e).1;
+            if !(100.0..=700.0).contains(&r) {
+                continue;
+            }
+            let lum = |t: &crate::models::CpuTexture| t.mips.first().map_or(0.0, |m| m.chunks_exact(4).map(|p| p[0].max(p[1]).max(p[2]) as f32 * p[3] as f32 / 255.0).sum::<f32>() / (m.len() / 4).max(1) as f32);
+            let sc: f32 = c.parts.iter().filter_map(|p| p.texture.and_then(|t| c.textures.get(t)).map(|t| lum(t) * p.index_count as f32)).sum();
+            if fx_best.map_or(true, |b| sc > b.0) {
+                fx_best = Some((sc, i));
+            }
+        }
+        let fx_i = fx_best.map(|b| b.1);
         if let Some(i) = fx_i {
             sites.push((("effect", i), ()));
         }
@@ -144,16 +172,21 @@ impl App {
             for k in 1..8 {
                 let t = a.duration() * k as f32 / 8.0;
                 a.pose(t, &mut pt, &mut n);
-                let d = p0.iter().zip(&pt).map(|(x, y)| (0..3).map(|c| (x[c] - y[c]).abs()).fold(0.0, f32::max)).filter(|d| d.is_finite()).fold(0.0, f32::max);
+                // shape change, not vertex travel: mean distance from each posed vertex to the nearest bind vertex, so a
+                // slab that turns over by itself (large travel, same look) scores 0
+                let step = (p0.len() / 400).max(1);
+                let near = |v: &[f32; 3]| p0.iter().step_by(step).map(|w| (0..3).map(|c| (v[c] - w[c]).powi(2)).sum::<f32>()).fold(f32::MAX, f32::min).sqrt();
+                let ds: Vec<f32> = pt.iter().step_by(step).map(near).filter(|d| d.is_finite()).collect();
+                let d = ds.iter().sum::<f32>() / ds.len().max(1) as f32;
                 if d > best {
                     best = d;
                     best_t = t;
                 }
             }
-            if best > 8.0 && e.nodes.iter().any(|n| n.skin.is_some()) {
+            if best > 2.0 && e.nodes.iter().any(|n| n.skin.is_some()) {
                 skinned.insert(si as i32);
             }
-            if best > 8.0 {
+            if best > 2.0 {
                 // characters / props with thousands of vertices are usually indoors; prefer plain map objects
                 let pen = if a.vertex_count() > 3000 { 0.05 } else { 1.0 };
                 score.insert(si as i32, (best * pen, best_t));
@@ -199,7 +232,8 @@ impl App {
     fn fx_site_checks(&mut self, label: &str, ent: usize) {
         let on = self.fx_shot(&format!("{label}_on"));
         let off = self.fx_shot(&format!("{label}_off"));
-        let d = diff_fraction(&on, &off);
+        // a glass plate spans the whole frame, an effect only the middle
+        let d = if label == "glass" { diff_fraction(&on, &off) } else { diff_centre(&on, &off) };
         let msgs = {
             let doc = self.doc.as_ref().unwrap();
             let (m, names) = (doc.mcl(), &doc.stuff_names);
@@ -354,8 +388,8 @@ impl App {
                     let (r0, r1) = (self.fx_shot(&format!("{l}_rest_before")), self.fx_shot(&format!("{l}_rest_after")));
                     let info = self.r3d.as_ref().and_then(|r| r.anim_info(&name));
                     self.st_check(info.is_some(), &format!("{l}: model '{name}' is loaded with a clip {info:?}"));
-                    let d = diff_fraction(&a0, &a1);
-                    self.st_check(d > 0.001, &format!("{l}: pose at t=0 and t={t1:.2}s differ in {:.2}% of the pixels", d * 100.0));
+                    let d = diff_centre(&a0, &a1);
+                    self.st_check(d > 0.001, &format!("{l}: pose at t=0 and t={t1:.2}s differ in {:.2}% of the central pixels", d * 100.0));
                     let d = diff_fraction(&r0, &r1);
                     self.st_check(d == 0.0, &format!("{l}: animate off restores the bind pose exactly (rest before vs after playing differ in {:.4}% of the pixels)", d * 100.0));
                     let d = diff_fraction(&r0, &a0);
