@@ -26,6 +26,10 @@ fn list(a: &A, k: &str) -> Vec<String> {
     }
 }
 
+pub fn library_pub(s: &Sessions, a: &A) -> Result<Arc<Library>, String> {
+    library(s, a)
+}
+
 fn library(s: &Sessions, a: &A) -> Result<Arc<Library>, String> {
     let dir: PathBuf = match a.str("maps_dir") {
         Some(d) => PathBuf::from(d),
