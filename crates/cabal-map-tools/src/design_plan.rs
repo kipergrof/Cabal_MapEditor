@@ -275,9 +275,16 @@ pub fn text(plan: &DesignPlan, c: &Check) -> String {
     s
 }
 
+/// File name stem of the plan: the map's stem with only safe characters (a new map's source is "<new map>").
+fn plan_stem(sess_source: &std::path::Path) -> String {
+    let stem = sess_source.file_stem().map(|x| x.to_string_lossy().to_string()).unwrap_or_default();
+    let s: String = stem.chars().map(|c| if c.is_alphanumeric() || c == '-' || c == '_' || c == '.' { c } else { '_' }).collect();
+    let s = s.trim_matches(|c| c == '_' || c == '.').to_string();
+    if s.is_empty() { "map".into() } else { s }
+}
+
 fn plan_path_in(workspace: &std::path::Path, sess_source: &std::path::Path) -> PathBuf {
-    let stem = sess_source.file_stem().map(|x| x.to_string_lossy().to_string()).unwrap_or_else(|| "map".into());
-    workspace.join("plans").join(format!("{stem}.plan.json"))
+    workspace.join("plans").join(format!("{}.plan.json", plan_stem(sess_source)))
 }
 
 fn plan_path(s: &Sessions, sess_source: &std::path::Path) -> PathBuf {
@@ -367,6 +374,13 @@ mod tests {
         assert!(c.problems.is_empty(), "{:?}", c.problems);
         assert_eq!(c.regions.len(), 2);
         assert!(c.regions[0].cells == 91 * 91);
+    }
+
+    #[test]
+    fn plan_file_name_is_safe() {
+        assert_eq!(plan_stem(std::path::Path::new("<new map>")), "new_map");
+        assert_eq!(plan_stem(std::path::Path::new("C:/maps/world_02.mcl")), "world_02");
+        assert_eq!(plan_stem(std::path::Path::new("")), "map");
     }
 
     #[test]
