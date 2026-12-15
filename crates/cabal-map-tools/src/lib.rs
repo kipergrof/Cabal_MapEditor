@@ -43,6 +43,7 @@ pub mod place_group;
 pub mod design_plan;
 pub mod examples;
 pub mod region_critique;
+pub mod annotate;
 
 const MAX_VIEW: u32 = 1280;
 
@@ -149,7 +150,7 @@ pub fn is_edit_tool(name: &str) -> bool {
     }
     !matches!(
         name,
-        "map_info" | "map_view" | "map_get_cells" | "map_list_entities" | "map_list_textures" | "map_list_npcs" | "map_list_warps" | "map_list_models" | "map_diff" | "map_validate" | "map_save" | "map_export_map" | "map_focus" | "map_select" | "map_playtest" | "map_path" | "models_search" | "model_thumbnail"
+        "map_info" | "map_view" | "map_get_cells" | "map_list_entities" | "map_list_textures" | "map_list_npcs" | "map_list_warps" | "map_list_models" | "map_diff" | "map_validate" | "map_save" | "map_export_map" | "map_focus" | "map_camera" | "map_select" | "map_playtest" | "map_path" | "models_search" | "model_thumbnail"
     )
 }
 
@@ -406,7 +407,7 @@ impl Sessions {
         let sess = self.session_a(&a)?;
         match name {
             "map_info" => Ok(vec![Out::Text(info_text(sess))]),
-            "map_view" => view(sess, &a),
+            "map_view" => view(sess, &a, &cfg.workspace),
             "map_get_cells" => cells(sess, &a),
             "map_list_entities" => {
                 let rect = a.rect_opt("rect")?;
@@ -803,7 +804,7 @@ pub(crate) fn info_text(s: &Session) -> String {
     )
 }
 
-fn view(s: &mut Session, a: &A) -> ToolResult {
+fn view(s: &mut Session, a: &A, workspace: &Path) -> ToolResult {
     // rects are inclusive (cells 0..255); an end of exactly 256 can only mean "exclusive end" and is read as 255
     let mut rect = a.rect_or_block()?.unwrap_or(Rect::new(0, 0, 255, 255));
     if rect.x1 == 256 {
@@ -820,7 +821,10 @@ fn view(s: &mut Session, a: &A) -> ToolResult {
         Some(Value::String(x)) => x.clone(),
         _ => "blocked".into(),
     };
-    let (ov, marks) = server::split_overlays(s, &ov);
+    let (ov, mut marks) = server::split_overlays(s, &ov);
+    // review overlays: design-plan regions and facing ticks
+    let (ov, extra, note) = annotate::split(s, workspace, &ov, rect)?;
+    marks.extend(extra);
     let m = &s.ed.mcl;
     match kind {
         "view" => {
@@ -828,6 +832,7 @@ fn view(s: &mut Session, a: &A) -> ToolResult {
             let o = ViewOptions { size, ground, marks, ..Default::default() }.with_overlays(&ov).map_err(e2s)?;
             let v = render::render_view(m, rect, &o).map_err(e2s)?;
             let mut t = format!("view cells x {}..{} z {}..{}, {}x{} px ({:.1} px/cell). image x = world X (cell cx), image y = world Z (cell cz); overlays: {}; ground: {}", rect.x0, rect.x1, rect.z0, rect.z1, v.width, v.height, v.px_per_cell, ov, if ground { "textured" } else { "colour map" });
+            t += &note;
             if !v.legend.is_empty() {
                 t += "\nentity markers (colour = model; numbers = entity ids):";
                 for (n, c, k) in &v.legend {
@@ -995,7 +1000,7 @@ pub fn tool_defs(attached: bool) -> Vec<Value> {
         tool(
             "map_view",
             "Render a top-down PNG of an area so you can see it. Overlays: blocked (red), grid (cell/8/32 lines with coordinates), entities (dots + ids), npcs, warps, water (tint of the cells below the sea surface). kind=heightmap or attr gives those exports instead. The rect is inclusive (cells 0..255); an end coordinate of 256 is accepted and read as 255.",
-            json!({"rect": rect, "block": {"type": "integer", "minimum": 0, "maximum": 63, "description": "32x32-cell block bx*8+bz instead of rect; omit both for the whole map"}, "overlays": {"type": "string", "description": "comma list: blocked,grid,entities,npcs,warps,water (default blocked)"}, "size": {"type": "integer", "minimum": 16, "maximum": 1280, "description": "longest side in px (default 640)"}, "ground": {"type": "boolean", "description": "compose the real ground (tile textures + colour map, kind=view only; default false = colour map only)"}, "kind": {"type": "string", "enum": ["view", "heightmap", "attr"]}}),
+            json!({"rect": rect, "block": {"type": "integer", "minimum": 0, "maximum": 63, "description": "32x32-cell block bx*8+bz instead of rect; omit both for the whole map"}, "overlays": {"type": "string", "description": "comma list: blocked,grid,entities,npcs,warps,water,spawns,server_npcs,server_warps; for the review loop also plan (design-plan regions as numbered boxes, legend in the text) and facing (tick toward each object's front, red tip) (default blocked)"}, "size": {"type": "integer", "minimum": 16, "maximum": 1280, "description": "longest side in px (default 640)"}, "ground": {"type": "boolean", "description": "compose the real ground (tile textures + colour map, kind=view only; default false = colour map only)"}, "kind": {"type": "string", "enum": ["view", "heightmap", "attr"]}}),
             &[],
             true,
         ),
@@ -1083,6 +1088,7 @@ pub fn tool_defs(attached: bool) -> Vec<Value> {
             }
         }
         v.push(tool("map_focus", "Scroll/zoom the user's editor view to a cell rect, or to an entity (the entity is also selected). Only available while attached to the GUI.", json!({"rect": rect, "entity": id}), &[], true));
+        v.push(tool("map_camera", "Point the user's 3D view at a cell from a chosen viewpoint (switches the editor to its 3D tab), then call map_view screenshot=true to see the map as a player would: models, ground, lighting. Use it in the review loop on every point of interest and passage (vision models judge mood and composition, the code tools judge geometry). Only available while attached to the GUI.", json!({"cell": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2, "description": "cells [cx, cz] the camera looks at"}, "dist": {"type": "number", "description": "distance from the target, cells (default 14)"}, "pitch": {"type": "number", "description": "degrees, negative looks down (default -30; -10 near eye level, -80 almost top-down)"}, "yaw": {"type": "number", "description": "degrees the camera looks toward, 0 = +Z (default 45)"}, "lift": {"type": "number", "description": "target height above the ground, world units (default 120)"}, "blocked": {"type": "boolean", "description": "show the red blocked-cell layer (false: as a player sees it); omitted = leave the user's setting"}}), &["cell"], true));
         v.push(tool("map_select", "Get or set the selection in the user's editor. 'entities' (array of ids) replaces the selection, 'entity' selects one, 'add' adds ids, 'clear' empties it; with none of these the current selection is only reported. Returns the selected ids. Only available while attached to the GUI.", json!({"entity": id, "entities": {"type": "array", "items": {"type": "integer", "minimum": 0}}, "add": {"type": "array", "items": {"type": "integer", "minimum": 0}}, "clear": {"type": "boolean"}}), &[], true));
         v.push(tool("map_playtest", "Run the user's configured 'Test in game' command on the current map (writes <workspace>/playtest first; not a save). The command can only be set by the user in File > Settings and this tool works only when the user switched on 'allow_mcp_test_run'. Actions: start (default), status (state, exit code and last output lines), stop.", json!({"action": {"type": "string", "enum": ["start", "status", "stop"]}}), &[], true));
     }

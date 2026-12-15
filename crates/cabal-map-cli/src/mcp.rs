@@ -83,7 +83,7 @@ impl Server {
             "initialize" => {
                 let want = params.get("protocolVersion").and_then(|v| v.as_str()).unwrap_or("");
                 let ver = if SUPPORTED.contains(&want) { want } else { SUPPORTED[0] };
-                let hint = if self.attached { " Attached to the user's GUI editor: edits show up live in their window (map_focus / map_select move their view)." } else { "" };
+                let hint = if self.attached { " Attached to the user's GUI editor: edits show up live in their window (map_focus / map_select move their view; map_camera + map_view screenshot=true shows the map in 3D as a player sees it: use it to review points of interest)." } else { "" };
                 Ok(json!({
                     "protocolVersion": ver,
                     "capabilities": {"tools": {"listChanged": false}},

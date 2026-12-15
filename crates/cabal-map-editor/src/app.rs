@@ -617,6 +617,34 @@ impl App {
                 self.log_ai(&tool, &log_args, r.is_ok(), r.as_ref().map(|s| s.as_str()).unwrap_or_else(|e| e.as_str()));
                 let _ = reply.send(result_json(r.and_then(text_ok)));
             }
+            "map_camera" => {
+                let r = (|| -> Result<String, String> {
+                    let c = args.get("cell").and_then(|v| v.as_array()).filter(|a| a.len() == 2).ok_or("give 'cell' [cx, cz]")?;
+                    let (cx, cz) = (c[0].as_f64().ok_or("cell must be numbers")? as f32, c[1].as_f64().ok_or("cell must be numbers")? as f32);
+                    if !(0.0..256.0).contains(&cx) || !(0.0..256.0).contains(&cz) {
+                        return Err("cell must be inside the map (0..256)".into());
+                    }
+                    let num = |k: &str, d: f32| args.get(k).and_then(|v| v.as_f64()).map_or(d, |v| v as f32);
+                    let (dist, pitch, yaw, lift) = (num("dist", 14.0).clamp(1.0, 300.0), num("pitch", -30.0).clamp(-89.0, 10.0), num("yaw", 45.0), num("lift", 120.0));
+                    let (x, z) = (cx * 100.0 + 50.0, cz * 100.0 + 50.0);
+                    let ground = self.doc.as_ref().map_or(0.0, |d| d.surface().height(x, z));
+                    self.tab = Tab::Map3D;
+                    self.cam.init = true;
+                    self.cam.focus_rect = None;
+                    self.cam.mode = crate::view3d::CamMode::Orbit;
+                    self.cam.target = [x, ground + lift, z];
+                    self.cam.dist = dist * 100.0;
+                    self.cam.pitch = pitch.to_radians();
+                    self.cam.yaw = yaw.to_radians();
+                    // blocked=false shows the map as a player sees it (no red walkability layer)
+                    if let Some(b) = args.get("blocked").and_then(|v| v.as_bool()) {
+                        self.layers.blocked = b;
+                    }
+                    Ok(format!("3D camera on cell [{cx:.0},{cz:.0}] from {dist:.0} cells, pitch {pitch:.0}, yaw {yaw:.0}; call map_view screenshot=true to see it"))
+                })();
+                self.log_ai(&tool, &log_args, r.is_ok(), r.as_ref().map(|s| s.as_str()).unwrap_or_else(|e| e.as_str()));
+                let _ = reply.send(result_json(r.and_then(text_ok)));
+            }
             "map_select" => {
                 let r = self.ms_ai_select(&args);
                 self.log_ai(&tool, &log_args, r.is_ok(), r.as_ref().map(|s| s.as_str()).unwrap_or_else(|e| e.as_str()));

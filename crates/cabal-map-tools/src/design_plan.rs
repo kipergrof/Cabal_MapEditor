@@ -275,14 +275,22 @@ pub fn text(plan: &DesignPlan, c: &Check) -> String {
     s
 }
 
-fn plan_path(s: &Sessions, sess_source: &std::path::Path) -> PathBuf {
+fn plan_path_in(workspace: &std::path::Path, sess_source: &std::path::Path) -> PathBuf {
     let stem = sess_source.file_stem().map(|x| x.to_string_lossy().to_string()).unwrap_or_else(|| "map".into());
-    s.cfg.workspace.join("plans").join(format!("{stem}.plan.json"))
+    workspace.join("plans").join(format!("{stem}.plan.json"))
 }
 
-/// The plan of a session: in memory, else from the sidecar file of the map.
+fn plan_path(s: &Sessions, sess_source: &std::path::Path) -> PathBuf {
+    plan_path_in(&s.cfg.workspace, sess_source)
+}
+
+/// The plan of a session: in memory, else from the sidecar file of the map in `workspace`.
+pub fn plan_for(workspace: &std::path::Path, sess: &Session) -> Option<DesignPlan> {
+    sess.plan.clone().or_else(|| std::fs::read_to_string(plan_path_in(workspace, &sess.source)).ok().and_then(|t| serde_json::from_str(&t).ok()))
+}
+
 pub fn plan_of(s: &Sessions, sess: &Session) -> Option<DesignPlan> {
-    sess.plan.clone().or_else(|| std::fs::read_to_string(plan_path(s, &sess.source)).ok().and_then(|t| serde_json::from_str(&t).ok()))
+    plan_for(&s.cfg.workspace, sess)
 }
 
 pub(crate) fn call(s: &mut Sessions, _name: &str, a: &A) -> ToolResult {

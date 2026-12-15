@@ -116,6 +116,14 @@ fn attach_end_to_end() {
     assert!(s["content"].as_array().unwrap().iter().any(|c| c["type"] == "image"), "{}", s);
     let f = m.text("map_focus", json!({"rect": [10, 10, 40, 40]}));
     assert!(f.contains("focused"), "{}", f);
+    // review loop: point the 3D camera at a cell, then look through it
+    let c = m.text("map_camera", json!({"cell": [120, 120], "dist": 12, "pitch": -25, "yaw": 30}));
+    assert!(c.contains("3D camera on cell [120,120]"), "{}", c);
+    let s3 = m.tool("map_view", json!({"screenshot": true}));
+    assert_eq!(s3["isError"], false, "{}", s3);
+    assert!(s3["content"].as_array().unwrap().iter().any(|c| c["type"] == "image"), "{}", s3);
+    let bad = m.tool("map_camera", json!({"cell": [300, 1]}));
+    assert_eq!(bad["isError"], true, "{}", bad);
     let sel = m.text("map_select", json!({"entity": 0}));
     assert!(sel.contains("selected"), "{}", sel);
     // unsaved changes block switching documents

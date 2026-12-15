@@ -463,10 +463,11 @@ pub fn brief(lib: &Library, habits: &BTreeMap<String, Habit>, style: &str, donor
     s += &format!("1. map_new donor={}\n", donor.map_or("<a real map of the style>".to_string(), |d| d.display().to_string()));
     s += "2. map_design_plan action=set (concept, named and themed regions, landmarks, passages)\n";
     s += "3. map_generate_terrain (any preset, e.g. desert-canyon: the settings override the landforms) with plan, settings, texture_stats_from = the donor\n";
-    s += "4. map_validate + map_view overlays=blocked\n";
+    s += "4. map_validate + map_view overlays=blocked,plan (numbered region boxes)\n";
     s += "5. border (styles without mountains), points of interest (map_place_group), then the four scatter passes, then map_autofill_blocked\n";
     s += "6. map_bake_shadows; map_save\n";
-    s += &format!("7. map_design_plan action=get (every region themed and with its landmark), map_critique (every object against the placement habits of the real maps) and patterns_score: read the findings, not the number. Learned from {} map(s), every range is narrow (a single map gives p10 = p90) and even a real map of the style scores low; fix the findings that point the same way several times.\n", m.maps.len());
+    s += "7. review loop per region, at most 5-10 rounds, undo a round that made the findings worse: map_view rect=<region> overlays=facing,plan ground=true, and when attached to the editor map_camera on the point of interest (pitch -15..-35, blocked=false) + map_view screenshot=true; fix what looks wrong, then map_critique again. Judge geometry by the tools (overlaps, alignment, routes), mood and composition by the images.\n";
+    s += &format!("8. map_design_plan action=get (every region themed and with its landmark), map_critique (every object against the placement habits of the real maps) and patterns_score: read the findings, not the number. Learned from {} map(s), every range is narrow (a single map gives p10 = p90) and even a real map of the style scores low; fix the findings that point the same way several times.\n", m.maps.len());
 
     let data = json!({
         "learned_maps": m.maps,
