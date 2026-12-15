@@ -447,7 +447,7 @@ mod tests {
         assert!((0..16).all(|i| (id[i] - IDENTITY[i]).abs() < 1e-4), "{id:?}");
         assert!(mat_inverse(&[0.0; 16]).is_none());
         // child of a parent: parent rotation then translation applies to the child's offset (hierarchy composition)
-        let parent = mat_mul(&key_rotation([0.0, 0.0, -0.7071068, 0.7071068]), &t);
+        let parent = mat_mul(&key_rotation([0.0, 0.0, -std::f32::consts::FRAC_1_SQRT_2, std::f32::consts::FRAC_1_SQRT_2]), &t);
         let mut child = IDENTITY;
         child[12] = 10.0;
         let w = mat_mul(&child, &parent);
