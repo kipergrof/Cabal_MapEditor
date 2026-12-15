@@ -24,3 +24,4 @@ cabal-map-bake = { path = "../cabal-map-bake" }
 png = "0.17"
 cabal-minimap = { path = "../cabal-minimap" }
 cabal-style = { path = "../cabal-style" }
+cabal-patterns = { path = "../cabal-patterns" }

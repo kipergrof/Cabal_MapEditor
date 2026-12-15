@@ -3,6 +3,7 @@ mod bake;
 mod autofill;
 mod mcp;
 mod minimap;
+mod patterns;
 mod spawns;
 mod style;
 
@@ -34,6 +35,7 @@ const USAGE: &str = "cabal-map <command>
   mcp [--attach | --headless] [--allow-overwrite]
   bake <mcl> -o <out.mcl> [--before <old.mcl>] [--mode relight|full] [--scope changes|whole|rect|entities] [--dry-run] [--preview out.png] ...   (cabal-map bake --help)
   style model|find|map|themes|eval|stats ...   model colours, roles, themes, map colour schemes (cabal-map style)
+  patterns <scan|profile|similar|score|validate> ...   learn placement patterns from the maps, score maps (cabal-map patterns --help)
   settings                       print the effective settings and the config file location
 
 Shared flags (override the environment and the config file): --workspace <dir>, --data-dir <client Data dir>,
@@ -130,6 +132,7 @@ fn main() -> ExitCode {
             Ok(true)
         }
         "autofill" => autofill::run(rest),
+        "patterns" => patterns::run(rest),
         "settings" => {
             let a = Args::parse(rest, &[]);
             let st = settings_from(&a);

@@ -29,6 +29,7 @@ pub mod style_tools;
 pub mod texpaint;
 mod scatter_tool;
 mod walk_tool;
+mod patterns_tool;
 
 const MAX_VIEW: u32 = 1280;
 
@@ -128,7 +129,7 @@ pub fn json_to_result(v: &Value) -> ToolResult {
 
 /// Tools that change the document (the GUI refuses them while "Allow AI edits" is off).
 pub fn is_edit_tool(name: &str) -> bool {
-    if style_tools::OWNS.contains(&name) || server::READ_ONLY.contains(&name) || environment::READ_ONLY.contains(&name) || minimap::READ_ONLY.contains(&name) || texpaint::READ_ONLY.contains(&name) {
+    if style_tools::OWNS.contains(&name) || server::READ_ONLY.contains(&name) || environment::READ_ONLY.contains(&name) || minimap::READ_ONLY.contains(&name) || texpaint::READ_ONLY.contains(&name) || patterns_tool::READ_ONLY.contains(&name) {
         return false;
     }
     !matches!(
@@ -288,7 +289,7 @@ pub fn is_under(p: &Path, dir: &Path) -> bool {
 // ---- tool dispatch -----------------------------------------------------------------------------------------------
 
 impl Sessions {
-    fn session_a(&mut self, a: &A) -> Result<&mut Session, String> {
+    pub(crate) fn session_a(&mut self, a: &A) -> Result<&mut Session, String> {
         let id = match a.str("map") {
             Some(m) => m.to_string(),
             None => self.last.clone().ok_or("no map open: call map_open first")?,
@@ -333,6 +334,9 @@ impl Sessions {
         }
         if texpaint::OWNS.contains(&name) {
             return texpaint::call(self, name, &a);
+        }
+        if patterns_tool::OWNS.contains(&name) {
+            return patterns_tool::call(self, name, &a);
         }
         if name == "map_view" {
             server::preload_overlays(self, &a);
@@ -998,6 +1002,7 @@ pub fn tool_defs(attached: bool) -> Vec<Value> {
     v.extend(minimap::tool_defs());
     v.extend(texpaint::tool_defs());
     v.extend(scatter_tool::tool_defs());
+    v.extend(patterns_tool::tool_defs());
     if attached {
         for t in v.iter_mut() {
             if t["name"] == "map_view" {

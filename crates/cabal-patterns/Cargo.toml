@@ -1,0 +1,17 @@
+[package]
+name = "cabal-patterns"
+description = "Measures how existing CABAL maps are built (landforms, walkable structure, ground, objects) and scores maps against the learned profile"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+cabal-map = { path = "../cabal-map" }
+cabal-server-data = { path = "../cabal-server-data" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+png = "0.17"
+md5 = "0.7"
+dirs = "5"

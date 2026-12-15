@@ -223,6 +223,7 @@ dependencies = [
  "cabal-map-bake",
  "cabal-map-tools",
  "cabal-minimap",
+ "cabal-patterns",
  "cabal-server-data",
  "cabal-style",
  "serde_json",
@@ -256,6 +257,7 @@ dependencies = [
  "cabal-map-bake",
  "cabal-mapfile",
  "cabal-minimap",
+ "cabal-patterns",
  "cabal-server-data",
  "cabal-style",
  "dirs",
@@ -280,6 +282,19 @@ dependencies = [
  "cabal-ebm",
  "cabal-map",
  "png 0.17.16",
+]
+
+[[package]]
+name = "cabal-patterns"
+version = "0.3.0"
+dependencies = [
+ "cabal-map",
+ "cabal-server-data",
+ "dirs",
+ "md5",
+ "png 0.17.16",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

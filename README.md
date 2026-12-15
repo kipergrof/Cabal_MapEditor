@@ -268,6 +268,18 @@ While the open map (or its pending server edits) has changes that are not saved,
 - **After a save** the document's copies are removed. When you close or replace a document with unsaved changes and choose "Discard", the last state is kept for 7 days and listed under **File > Recover...**.
 - The status bar shows the time of the last copy, or the error (disk full, no access) in red; `map_info` reports the autosave state.
 
+## Placement patterns
+
+`cabal-map patterns` learns how the shipped maps are built and checks a map against it (crate `cabal-patterns`, no generator). It measures landforms (plain, hill, valley, plateau, cliff, ridge, rim mountains, basin), the walkable structure (open areas, corridors, chokepoints, loops, dead ends), how the playable border is made, ground textures by slope / height / landform and object placement (spacing, kits of repeated arrangements, density from path to wall, landmarks, what stands around NPCs and warps). Each map gets a JSON profile, a set of maps a merged profile with usual ranges and 32x32-cell area templates.
+
+    cabal-map patterns scan [--maps <Data dir>] [--only world_0*] [--exclude name,..] [--threads N] [--out merged.json] [--detail]
+    cabal-map patterns profile <map.mcl> [--out profile.json] [--overlays <dir>]
+    cabal-map patterns similar <map.mcl> --rect x0,z0,x1,z1 [--top N]
+    cabal-map patterns score <map.mcl> [--rect x0,z0,x1,z1] [--json]
+    cabal-map patterns validate [--styles file] [--noise N]
+
+`score` gives 0-100 per aspect with findings in plain words and a copy guard that reports areas copied from a learned map (also turned or mirrored). Custom or generated maps must stay out of the learning set: list them in `%APPDATA%\cabal-map-editor\patterns-exclude.txt` (one name or `*` pattern per line) or pass `--exclude`; empty maps and near-identical copies are left out automatically. Results are cached in `%LOCALAPPDATA%\cabal-map-editor\patterns` by file size and time. Method, reliability and validation numbers: `docs/patterns.md`.
+
 ## Safety model
 
 - The opened file is never overwritten, in the GUI and through MCP.
@@ -370,7 +382,7 @@ All tools take an optional `map` (session id from `map_open`, default: the last 
 | `map_export_map` | Export to the original editor's `.map` source |
 | `map_focus`, `map_select` | Attached only: move the user's view / get and set the selection (`entities` list, `entity`, `add`, `clear`; returns the selected ids) |
 | `map_export_minimap` | Render the map top-down and write `<out_dir>/UI/Map/<world>_Max.dds` (+ PNG preview); returns the paths and a small preview image. Options: `world`, `preset` (`match-originals`, `plain`), `format` (`dxt3`, `dxt1`, `argb`), `size`, `mips`, `objects`, `water`, `data_dir`, `overwrite` |
-| `map_focus`, `map_select` | Attached only: move the user's view / selection |
+| `patterns_style`, `patterns_similar`, `patterns_score` | Learned style of a map folder (`maps_dir`, default the Data folder; `only`, `exclude`, `refresh`): short profile or `detail`, `open_map` adds the open map; similar places to a `rect` of the open map; style score of the open map (unsaved edits included) per aspect with findings and copy guard, or of a `rect`. Read-only |
 | `model_describe`, `models_find_style`, `style_themes`, `map_colour_scheme`, `map_misfits` | Model style: role, themes and colours of a model; find models by theme / role / colour / fit; list themes; colour scheme of a map or area (open map or `map_name`, `rect` / `block`); placed models that do not fit their area. See `docs/style.md` |
 | `spawns_list` | Server spawn rectangles of the map's world (species level/HP from `Mobs.scp`) plus blocked-cell / outside-map issues; needs `server_data_dir`, world from the map file name or `world` |
 | `spawn_add`, `spawn_update`, `spawn_delete` | Add, change or delete a server spawn (index from `spawns_list`); in memory until `server_save` |
@@ -396,6 +408,7 @@ The GUI's control endpoint is newline-delimited JSON on `127.0.0.1` only (defaul
     cabal-map from-map <world.map> -o <out.mcl> [--version 0x3ED] [--textures <MapTexture dir>] [--overwrite]
     cabal-map bake <mcl> -o <out.mcl> [--before <old.mcl>] [--mode relight|full] [--scope changes|whole|rect|entities] [--dry-run] [--preview out.png] ...   (cabal-map bake --help)
     cabal-map autofill <mcl> [--rect x0,z0,x1,z1 | --block N | --entities id,..] [--mode add|replace] [--band lo,hi] [--min-cover F] [--fill N] [--no-default-exclude] [-o out.mcl] [--compare | --sweep]
+    cabal-map patterns <scan|profile|similar|score|validate> ...   (see Placement patterns)
     cabal-map mcp [--attach | --headless] [--allow-overwrite]
     cabal-map settings
 
@@ -425,8 +438,7 @@ Opens a real window, drives the tool code paths, the control endpoint, saving an
     cargo test --release --jobs 8                       # synthetic fixtures, no game files needed
     scripts\test-with-data.ps1 -Data <client Data> [-Samples <original .map folder>] [-Textures <texture library>]
 
-Format notes: `docs/mcl-format.md`, `docs/ebm-format.md`, `docs/map-format.md`, `docs/server-data-format.md`, `docs/lightmap-bake.md`; auto-fill calibration: `docs/autofill.md`; model style method: `docs/style.md`. The server-data tests that read real files need `CABAL_SERVER_DATA` (and `CABAL_DATA` for the map alignment check); without them they print `skipped` and pass. See `CONTRIBUTING.md` and `CHANGELOG.md`.
-Format notes: `docs/mcl-format.md`, `docs/minimap-format.md`, `docs/ebm-format.md`, `docs/map-format.md`, `docs/server-data-format.md`. The server-data tests that read real files need `CABAL_SERVER_DATA` (and `CABAL_DATA` for the map alignment check); without them they print `skipped` and pass. See `CONTRIBUTING.md` and `CHANGELOG.md`.
+Format notes: `docs/mcl-format.md`, `docs/minimap-format.md`, `docs/ebm-format.md`, `docs/map-format.md`, `docs/server-data-format.md`, `docs/lightmap-bake.md`; auto-fill calibration: `docs/autofill.md`; model style method: `docs/style.md`; placement patterns: `docs/patterns.md`. The server-data tests that read real files need `CABAL_SERVER_DATA` (and `CABAL_DATA` for the map alignment check); without them they print `skipped` and pass. See `CONTRIBUTING.md` and `CHANGELOG.md`.
 
 ## License
 
