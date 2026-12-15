@@ -48,6 +48,7 @@ pub struct Doc {
     pub attr_tex: Option<TextureHandle>,
     pub shade_tex: Option<TextureHandle>,
     pub feet: Vec<EntFoot>,
+    diff_stale: bool,
     /// visual ground heights (mesh vertex Y), refreshed with the document
     surface: Surface,
     /// cells (cx, cz) with a corner whose step layer is above the visual surface
@@ -133,6 +134,7 @@ impl Doc {
             attr_tex: None,
             shade_tex: None,
             feet: Vec::new(),
+            diff_stale: false,
             surface: Surface { h: Vec::new() },
             step_cells: Vec::new(),
             stuff_names: Vec::new(),
@@ -170,6 +172,11 @@ impl Doc {
     /// Re-derives textures/overlays for whatever changed since the last call (cheap hashes decide).
     pub fn refresh(&mut self, ctx: &egui::Context) {
         if !self.changed {
+            // the diff is skipped during a stroke (it clones nothing but walks every entity), so catch up after it
+            if self.diff_stale && !self.sess.sessions[&self.id].ed.in_stroke() {
+                self.diff_stale = false;
+                self.modified = self.unsaved || !self.sess.sessions[&self.id].ed.diff().is_empty();
+            }
             return;
         }
         self.changed = false;
@@ -254,7 +261,13 @@ impl Doc {
             self.feet = mcl.entities.iter().enumerate().map(|(i, e)| foot(mcl, i, e, &self.stuff_names)).collect();
         }
         let ed = &self.sess.sessions[&self.id].ed;
-        self.modified = self.unsaved || !ed.diff().is_empty();
+        if ed.in_stroke() {
+            self.diff_stale = true;
+            self.modified = true;
+        } else {
+            self.diff_stale = false;
+            self.modified = self.unsaved || !ed.diff().is_empty();
+        }
     }
 
     /// Brings the composed 2D ground images in line with the document; at most `budget` blocks per call.

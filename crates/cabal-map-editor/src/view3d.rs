@@ -657,7 +657,7 @@ impl App {
         let r_held = ui.input(|i| i.key_down(egui::Key::R));
         self.walk_pointer(pressed && resp.hovered(), ground_hit.map(|g| g.1), mods.shift);
         let pressed = pressed && !walking;
-        if pressed && resp.hovered() && !gizmo_taken && self.browser.armed.is_none() {
+        if pressed && resp.hovered() && !gizmo_taken && (self.browser.armed.is_none() || self.tools.tool == Tool::Scatter) {
             if self.tools.tool == Tool::Select {
                 self.pick_override = Some(pick);
                 if pick.is_none() && cellf.is_none() {
@@ -706,6 +706,8 @@ impl App {
                 }
             } else if t == Tool::Add {
                 ring = [(cx as f32 + 0.5) * CELL, (cz as f32 + 0.5) * CELL, 120.0, 0.0];
+            } else if let (Tool::Scatter, Some(r)) = (t, self.scatter_ring()) {
+                ring = r;
             } else if t == Tool::CloneColor && self.tools.clone_mode == CloneMode::Paste {
                 if let Some(s) = self.tools.clone_src {
                     rect_a = w(&CRect::new(cx, cz, cx + s.width() as i32 - 1, cz + s.height() as i32 - 1));
@@ -756,6 +758,7 @@ impl App {
                 }
             }
         }
+        self.scatter_lines_3d(&mut top);
         self.srv_lines_3d(m, &mut lines, &mut top);
         if let Some(e) = self.selected.and_then(|i| m.entities.get(i)) {
             box_lines(&mut top, m, e, [1.0, 0.9, 0.2, 1.0]);
@@ -813,6 +816,9 @@ impl App {
         }
         self.srv_labels_3d(&painter, &rows, rect);
         self.ms_paint_3d(&painter);
+        if let (Some(p), true) = (ptr.or(self.scatter.pointer_override.map(|_| rect.center())), t == Tool::Scatter) {
+            self.scatter_paint_label(&painter, p);
+        }
         if let (Some(p), Some(id), true) = (ptr, pick, t == Tool::Select) {
             let txt = format!("#{} {}", id, m.stuff_name(m.entities[id].stuff));
             let q: Pos2 = p + vec2(14.0, 14.0);

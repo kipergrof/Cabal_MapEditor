@@ -534,7 +534,7 @@ impl Editor {
         report(1, format!("entity {} ({}) deleted; ids above {} shifted down; {} entities left", id, self.mcl.stuff_name(e.stuff), id, self.mcl.entities.len()))
     }
 
-    fn find_stuff(&self, model: &str) -> Option<i32> {
+    pub(crate) fn find_stuff(&self, model: &str) -> Option<i32> {
         let want = norm_model(model);
         let with_prefix = format!("object\\{}", want);
         self.mcl.stuffs.iter().position(|s| {
@@ -546,7 +546,7 @@ impl Editor {
     /// Reads the model bounding box from the `.EBM` header (offset 10: vMin 3f, vMax 3f). Table names are relative to
     /// `<Data>\Object\` (e.g. `Object\boss\x.EBM` is `<Data>\Object\Object\boss\x.EBM`); the name is returned as it must be stored:
     /// as given, or with one `Object\` folder prefix when only that spelling exists on disk.
-    fn ebm_bounds(&self, name: &str) -> Option<(String, [f32; 3], [f32; 3])> {
+    pub(crate) fn ebm_bounds(&self, name: &str) -> Option<(String, [f32; 3], [f32; 3])> {
         let dir = self.data_dir.as_ref()?.join("Object");
         let given = name.replace('/', "\\");
         for cand in [given.clone(), format!("Object\\{}", given)] {
@@ -580,7 +580,7 @@ impl Editor {
     }
 
     /// `Some(stuff)` when `model` is not in the table yet.
-    fn new_stuff_for(&self, model: &str, bounds: Option<([f32; 3], [f32; 3])>) -> Result<Option<Stuff>> {
+    pub(crate) fn new_stuff_for(&self, model: &str, bounds: Option<([f32; 3], [f32; 3])>) -> Result<Option<Stuff>> {
         if self.find_stuff(model).is_some() {
             return Ok(None);
         }

@@ -82,7 +82,8 @@ impl App {
         if released {
             self.on_release(cellf);
         }
-        self.draw_overlays(&painter, rect, cellf);
+        let cellf_o = cellf.or_else(|| self.scatter.pointer_override.filter(|_| self.tools.tool == Tool::Scatter).map(|w| [w[0] / CELL, w[1] / CELL]));
+        self.draw_overlays(&painter, rect, cellf_o);
         self.ms_paint_2d(&painter);
         if self.in_minimap {
             if resp.double_clicked() {
@@ -297,6 +298,8 @@ impl App {
         } else if t == Tool::Add {
             let p = self.to_screen(c[0], c[1]);
             painter.circle_stroke(p, 6.0, Stroke::new(2.0, Color32::from_rgb(120, 255, 120)));
+        } else if t == Tool::Scatter {
+            self.scatter_draw_2d(painter, c);
         }
         let _ = rect;
     }
@@ -342,6 +345,7 @@ impl App {
         let tool = self.tools.tool;
         match tool {
             Tool::Select => self.ms_select_press(c, mods, r_held),
+            Tool::Scatter => self.scatter_press(c, mods),
             Tool::Add => {
                 if self.tools.add_model.is_empty() {
                     self.say("pick a model first (left panel)", true);
@@ -408,6 +412,10 @@ impl App {
         if self.srv_hold(cellf) || self.ms_hold(cellf) {
             return;
         }
+        if self.tools.tool == Tool::Scatter {
+            self.scatter_hold(cellf);
+            return;
+        }
         let Some(c) = cellf else { return };
         let cell = (c[0].floor() as i32, c[1].floor() as i32);
         let repeat = self.tools.tool == Tool::Height && self.tools.height_mode != HeightMode::Flatten;
@@ -472,7 +480,7 @@ impl App {
         if self.walk.active {
             return;
         }
-        if self.srv_release() || self.ms_release(cellf) {
+        if self.srv_release() || self.ms_release(cellf) || self.scatter_release() {
             return;
         }
         let Some(p) = self.press.take() else { return };

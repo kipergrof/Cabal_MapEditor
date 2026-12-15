@@ -13,6 +13,7 @@ pub mod surface;
 pub mod new_map;
 pub mod paint_tex;
 pub mod render;
+pub mod scatter;
 pub mod terrain_mesh;
 pub mod texture_src;
 pub mod sky;

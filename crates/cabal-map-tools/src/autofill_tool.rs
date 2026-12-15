@@ -5,7 +5,7 @@ use cabal_map::mcl::A_DIM;
 use serde_json::{json, Value};
 use std::sync::{Mutex, OnceLock};
 
-fn store() -> &'static Mutex<ModelStore> {
+pub(crate) fn store() -> &'static Mutex<ModelStore> {
     static S: OnceLock<Mutex<ModelStore>> = OnceLock::new();
     S.get_or_init(|| Mutex::new(ModelStore::new(None)))
 }

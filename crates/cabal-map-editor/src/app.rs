@@ -170,6 +170,7 @@ pub struct App {
     pub browser: crate::browser::Browser,
     pub walk: crate::walk::WalkMode,
     pub auto: crate::autosave_ui::Autosave,
+    pub scatter: crate::scatter_ui::ScatterUi,
 }
 
 fn recent_file() -> PathBuf {
@@ -295,6 +296,7 @@ impl App {
             browser: crate::browser::Browser::new(),
             walk: Default::default(),
             auto: crate::autosave_ui::Autosave::new(o.self_test.is_none(), &ctx),
+            scatter: Default::default(),
         };
         app.autosave_open_dialog(true);
         if first_run && !o.test_mode && o.self_test.is_none() && o.file.is_none() {
@@ -346,6 +348,8 @@ impl App {
         self.cam.init = false;
         self.walk_reset();
         self.reset_models();
+        self.scatter.stroke = None;
+        self.scatter.preview = None;
     }
 
     pub fn open_path(&mut self, ctx: &egui::Context, p: &Path) {
@@ -800,7 +804,7 @@ impl App {
             if m.command || m.alt || i.pointer.secondary_down() {
                 return None;
             }
-            [(Key::V, Tool::Select), (Key::A, Tool::Add), (Key::B, Tool::Walk), (Key::H, Tool::Height), (Key::T, Tool::Floor), (Key::P, Tool::Texture), (Key::C, Tool::Paint), (Key::K, Tool::CloneColor)]
+            crate::brush::TOOL_KEYS
                 .into_iter()
                 .find(|(k, _)| i.key_pressed(*k))
                 .map(|(_, t)| t)
@@ -1086,6 +1090,7 @@ impl App {
                 });
             }
             Tool::Texture => {}
+            Tool::Scatter => {}
             Tool::Paint => {
                 ui.horizontal(|ui| {
                     ui.color_edit_button_srgb(&mut st.color);
@@ -1115,6 +1120,9 @@ impl App {
         }
         if self.tools.tool == Tool::Texture {
             self.texbrush_panel(ui);
+        }
+        if self.tools.tool == Tool::Scatter {
+            self.scatter_panel(ui);
         }
     }
 
@@ -1503,6 +1511,7 @@ impl eframe::App for App {
         }
         self.srv_tick();
         self.autosave_tick(&ctx);
+        self.scatter_tick();
         self.set_title(&ctx);
         self.ms_frame(&ctx);
         self.hotkeys(&ctx);

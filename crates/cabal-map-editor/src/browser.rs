@@ -2,6 +2,7 @@
 //! favourites / recents, drag-and-drop into the 3D view (ghost model on the terrain) and a click-to-place mode.
 //! Paths everywhere are relative to `<Data>\Object` (`Object\snow\x.EBM`), the form the map's model table uses.
 use crate::app::{App, Tab};
+use crate::brush::Tool;
 use crate::models::key_of;
 use crate::render3d::{Ghost, Renderer3D};
 use crate::thumbs::{Thumb, Thumbs, Want};
@@ -81,6 +82,8 @@ pub struct Browser {
     used_ver: u64,
     pub drag: Option<String>,
     pub armed: Option<String>,
+    /// Models queued for the scatter brush palette (drained by the app each frame).
+    pub brush_queue: Vec<String>,
     rand_yaw: bool,
     jitter_scale: bool,
     jitter_pct: f32,
@@ -135,6 +138,7 @@ impl Browser {
             used_ver: u64::MAX,
             drag: None,
             armed: None,
+            brush_queue: Vec::new(),
             rand_yaw: false,
             jitter_scale: false,
             jitter_pct: 15.0,
@@ -167,6 +171,11 @@ impl Browser {
 
     pub fn is_fav(&self, rel: &str) -> bool {
         self.favs.contains(&rel.to_lowercase())
+    }
+
+    /// Favourite models, original case where the index knows them.
+    pub fn fav_list(&self) -> Vec<String> {
+        self.favs.iter().map(|f| self.index.as_ref().and_then(|i| i.find(f)).map_or_else(|| f.clone(), |e| e.rel.clone())).collect()
     }
 
     fn toggle_fav(&mut self, rel: &str) {
@@ -310,6 +319,11 @@ impl Browser {
         ui.horizontal_wrapped(|ui| {
             let mut changed = false;
             ui.label(RichText::new("Click a thumbnail, then click in the 3D view (repeat), or drag it into the view. Esc stops.").weak().small());
+            if ui.add_enabled(self.armed.is_some(), egui::Button::new("Add to brush")).on_hover_text("adds the selected (highlighted) model to the Scatter tool's palette; right-click any model for the same").clicked() {
+                if let Some(a) = self.armed.clone() {
+                    self.brush_queue.push(a);
+                }
+            }
             changed |= ui.checkbox(&mut self.rand_yaw, "random yaw").changed();
             if !self.rand_yaw {
                 changed |= ui.add(egui::DragValue::new(&mut self.base_yaw).speed(1.0).suffix(" deg yaw")).changed();
@@ -418,6 +432,10 @@ impl Browser {
         resp.context_menu(|ui| {
             if ui.button(if fav { "Remove from favourites" } else { "Add to favourites" }).clicked() {
                 self.toggle_fav(&rel);
+                ui.close();
+            }
+            if ui.button("Add to scatter brush").clicked() {
+                self.brush_queue.push(rel.clone());
                 ui.close();
             }
             if ui.button("Copy path").clicked() {
@@ -547,7 +565,7 @@ impl App {
 
     /// Data folder, index scan, thumbnail service and the "used in this map" set.
     fn browser_sync(&mut self, ctx: &egui::Context) {
-        let active = self.browser.open || self.browser.btest.is_some();
+        let active = self.browser.open || self.browser.btest.is_some() || self.tools.tool == Tool::Scatter;
         if !active {
             if self.browser.drag.is_some() || self.browser.armed.is_some() {
                 self.browser.drag = None;
@@ -654,7 +672,9 @@ impl App {
 
     /// Ghost, drop, click-to-place and Esc.
     fn browser_pointer(&mut self, ctx: &egui::Context) {
-        let active = self.browser.drag.clone().or_else(|| self.browser.armed.clone());
+        // the scatter tool paints with the palette: a highlighted model is not click-placed there
+        let armed = if self.tools.tool == Tool::Scatter { None } else { self.browser.armed.clone() };
+        let active = self.browser.drag.clone().or(armed);
         let Some(rel) = active else {
             if let Some(r) = self.r3d.as_mut() {
                 r.set_ghost(None);

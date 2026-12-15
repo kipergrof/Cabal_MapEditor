@@ -28,6 +28,7 @@ mod problems;
 mod multisel;
 mod sel_panel;
 mod render3d;
+mod scatter_ui;
 mod texbrush;
 mod thumbs;
 mod fx_models;

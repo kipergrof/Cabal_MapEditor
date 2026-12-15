@@ -11,10 +11,17 @@ pub enum Tool {
     Paint,
     CloneColor,
     Texture,
+    Scatter,
 }
 
+/// Hotkey of every tool (checked for duplicates and clashes by the test below).
+pub const TOOL_KEYS: [(eframe::egui::Key, Tool); 9] = {
+    use eframe::egui::Key;
+    [(Key::V, Tool::Select), (Key::A, Tool::Add), (Key::S, Tool::Scatter), (Key::B, Tool::Walk), (Key::H, Tool::Height), (Key::T, Tool::Floor), (Key::P, Tool::Texture), (Key::C, Tool::Paint), (Key::K, Tool::CloneColor)]
+};
+
 impl Tool {
-    pub const ALL: [Tool; 8] = [Tool::Select, Tool::Add, Tool::Walk, Tool::Height, Tool::Floor, Tool::Texture, Tool::Paint, Tool::CloneColor];
+    pub const ALL: [Tool; 9] = [Tool::Select, Tool::Add, Tool::Scatter, Tool::Walk, Tool::Height, Tool::Floor, Tool::Texture, Tool::Paint, Tool::CloneColor];
     pub fn label(self) -> &'static str {
         match self {
             Tool::Select => "Select (V)",
@@ -25,6 +32,7 @@ impl Tool {
             Tool::Paint => "Colour paint (C)",
             Tool::CloneColor => "Colour clone (K)",
             Tool::Texture => "Texture brush (P)",
+            Tool::Scatter => "Scatter models (S)",
         }
     }
     pub fn short(self) -> &'static str {
@@ -37,6 +45,7 @@ impl Tool {
             Tool::Paint => "Paint",
             Tool::CloneColor => "Clone",
             Tool::Texture => "Texture",
+            Tool::Scatter => "Scatter",
         }
     }
     pub fn is_brush(self) -> bool {
@@ -191,5 +200,24 @@ pub fn apply(ed: &mut Editor, st: &ToolState, rects: &[Rect]) -> Result<String, 
             Ok("colour painted".into())
         }
         _ => Err("not a brush tool".into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use eframe::egui::Key;
+
+    #[test]
+    fn tool_hotkeys_are_unique_and_free() {
+        // plain keys other features listen to: grid G, focus F, models M, rotate R (held), Home, Delete, End, Esc, walk F8, Enter, paging, arrows
+        let taken = [Key::G, Key::F, Key::M, Key::R, Key::Home, Key::Delete, Key::End, Key::Escape, Key::F8, Key::Enter, Key::PageUp, Key::PageDown, Key::ArrowUp, Key::ArrowDown, Key::ArrowLeft, Key::ArrowRight];
+        for (i, (k, t)) in TOOL_KEYS.iter().enumerate() {
+            assert!(!taken.contains(k), "{:?} clashes with another shortcut", k);
+            assert!(TOOL_KEYS[i + 1..].iter().all(|(o, _)| o != k), "{:?} is bound twice", k);
+            assert!(t.label().contains(&format!("({:?})", k)), "label of {:?} should name its key", t);
+        }
+        assert!(Tool::ALL.iter().all(|t| TOOL_KEYS.iter().any(|(_, u)| u == t)), "every tool has a key");
+        assert_eq!(TOOL_KEYS.iter().find(|(_, t)| *t == Tool::Scatter).map(|x| x.0), Some(Key::S));
     }
 }

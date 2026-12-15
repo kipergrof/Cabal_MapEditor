@@ -66,6 +66,7 @@ File > New map... makes a flat map (see "New maps"). Open with File > Open, by c
 |---|---|
 | Select (V) | click an entity; drag = move on the ground; R + drag = rotate; Del = delete; Ctrl+D = clone. Gizmo: X/Y/Z arrows (Ctrl = snap 50) and a yaw ring. Multi-selection: see below |
 | Add entity (A) | pick a model (the map's model table plus `.EBM` files under `Data\Object`), click to place. For browsing by picture use the model browser (below) |
+| Scatter (S) | model brush: drag to scatter a weighted mix of models over the ground, see "Model brush" |
 | Walkable brush (B) | paint/clear attribute bits, round/square brush, rectangle drag |
 | Height brush (H) | raise / lower / flatten / smooth |
 | Floor texture (T) | paint the per-face texture (base / detail / both) |
@@ -106,6 +107,17 @@ The ground is two texture layers per cell: **layer 1** (tile1, the sparse detail
 - **Erase layer 1**: removes the detail layer.
 
 The palette shows thumbnails of the map's texture table. **Add texture...** appends a PNG, BMP or DXT1 DDS to the table (converted to DXT1 with a full mip chain, identical images are reused, ids stop at 255). The file must lie in the texture folder `<Data>\MapTexture` (or the configured `map_texture_dir`); the dialog opens there and files outside it are refused. The table stores the DDS itself, not a file name. Every stroke is one undo step. Painting regenerates the 32x32-cell blocks it touches with the shared terrain mesh generator (UVs and face order of those blocks become the generator's, other blocks stay untouched); blocks whose faces are not plain grid-cell triangles are skipped instead of damaged. An added texture changes the table size, which lies in the checksummed bytes [40,552): the Changes tab warns, regenerate the client's `xdata.enc` entry. Painting alone does not touch that block. MCP: `map_paint_texture`, `map_add_texture`, `map_list_texture_files`.
+
+### Model brush (Scatter)
+
+Select **Scatter** (S; 3D and 2D view). Fill the palette from the model browser (right-click a model > *Add to scatter brush*, or the browser's *Add to brush* button for the highlighted model), from the current selection (*+ selection*) or from the favourites (*+ favourites*); each entry shows its thumbnail and a weight slider (the percentage is its share of the mix), and under *options* its scale range, yaw (random / fixed / range), spacing, lift, snap (origin or lowest point of the model on the ground) and the largest tilt toward the slope (0 = upright). Drag over the ground: the brush ring shows the radius and a live count (`+N`, with the reasons when fewer than asked fit) and small ticks where the objects would appear. **Shift** (or Erase mode) removes the objects under the brush instead: only the palette's models, or every object with "erase every object". One drag = one undo step.
+
+- **Density** is objects per 10 x 10 cells. The objects of the palette's models already under the brush count toward it, so painting the same spot again fills up to the density and then adds nothing. Objects are placed on the **visual ground** (entity Y is relative to the step layer, see `docs/mcl-format.md`), never closer than the item's *spacing* to any other object origin, those already on the map included.
+- **Masks** (all optional): skip walkable or blocked cells, slope range, ground height range, under water / not under water, only on / never on chosen ground textures (the heavier of detail and base texture of the cell), distance from walkable cells, away from NPCs and warps, and by default not under floors and stairs (the visual ground is hidden there). *Clumping* groups the objects around hashed clump centres instead of an even spread; the clump seed keeps the clumps in place from stroke to stroke.
+- **Seed**: a stroke is reproducible from the seed shown in the panel; *new* picks the next layout. *Mark blocked under solid models* (off by default) runs the walkability auto-fill on the new objects at the end of the stroke, inside the same undo step.
+- **Presets** are named palettes with all settings, stored in `scatter_presets.json` in the editor's config folder.
+
+MCP: `map_scatter` (region circle / stroke / rect / polygon / cells, palette, density, masks, cluster, seed, `dry_run` with counts, rejection reasons and the planned objects, `mark_blocked`) and `map_scatter_erase`. Library: `cabal_map::scatter` (`plan`, `Editor::scatter`, `erase_ids`) is GUI-free and deterministic per seed; other tools (pattern-based placement, terrain generators) call it with their own palettes and densities.
 
 ### Water
 
@@ -337,6 +349,8 @@ All tools take an optional `map` (session id from `map_open`, default: the last 
 | `map_add_texture`, `map_list_texture_files` | Add a PNG/BMP/DXT1 DDS from the texture folder to the map's table (returns the id; `size` for converted images); list the files that can be added |
 | `map_paint_colormap`, `map_copy_colormap` | Colour map painting and copying (8 px per cell) |
 | `map_paint_image` | Blend an RGBA image into the colour map (base64, per-pixel alpha) |
+| `map_scatter` | Model brush: scatter a weighted palette over a `region` (circle, stroke, rect, polygon, cells) on the visual ground; `density`, `seed`, `cluster`, `masks`, per-model `scale`, `yaw`, `spacing`, `snap`, `max_tilt`; `dry_run` reports counts and why spots were rejected; `mark_blocked`; one undo step. Repeating a call over the same region adds nothing once the density is reached |
+| `map_scatter_erase` | Remove objects in a `region`: only `models`, or `all`; `dry_run` counts |
 | `map_path` | Is there a walkable route between two cells? `from`, `to`, `max_cells`; reachable, steps, length, cell list or the reason (read-only) |
 | `map_undo`, `map_redo`, `map_diff`, `map_validate` | History, change summary, structural checks |
 | `map_save` | Write a new `.mcl`; with `tmap_base` also the synced server tmap: the blocked bit is synced over the whole 256x256 grid by default, `sync_rect` restricts it to the edited area and keeps the base elsewhere |

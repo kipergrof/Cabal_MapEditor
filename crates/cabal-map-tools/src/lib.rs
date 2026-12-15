@@ -26,6 +26,7 @@ pub mod new_map;
 mod recover;
 pub mod settings;
 pub mod texpaint;
+mod scatter_tool;
 mod walk_tool;
 
 const MAX_VIEW: u32 = 1280;
@@ -563,6 +564,8 @@ impl Sessions {
             "map_bake_shadows" => bake::run(sess, &cfg, args),
             "map_autofill_blocked" => autofill_tool::run(sess, &a, cfg.data_dir.clone()),
             walk_tool::NAME => walk_tool::run(sess, &a),
+            "map_scatter" => scatter_tool::run(sess, &a, cfg.data_dir.clone()),
+            "map_scatter_erase" => scatter_tool::run_erase(sess, &a),
             "map_undo" => {
                 let r = sess.ed.undo().map_err(e2s)?;
                 Ok(vec![Out::Text(r.summary)])
@@ -986,6 +989,7 @@ pub fn tool_defs(attached: bool) -> Vec<Value> {
     v.extend(environment::tool_defs());
     v.extend(minimap::tool_defs());
     v.extend(texpaint::tool_defs());
+    v.extend(scatter_tool::tool_defs());
     if attached {
         for t in v.iter_mut() {
             if t["name"] == "map_view" {
