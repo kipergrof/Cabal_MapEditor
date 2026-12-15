@@ -189,3 +189,25 @@ mod tests {
         assert!(errs.is_empty(), "{errs:?}");
     }
 }
+
+/// Runs `f` on every item on a bounded pool; panics of single items are collected so that one report names every failure.
+pub fn par_each<T: Sync, F: Fn(&T) + Sync>(items: &[T], name: impl Fn(&T) -> String + Sync, f: F) {
+    let workers = std::thread::available_parallelism().map_or(2, |n| n.get()).min(8).min(items.len().max(1));
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let fails = std::sync::Mutex::new(Vec::<String>::new());
+    std::thread::scope(|s| {
+        for _ in 0..workers {
+            s.spawn(|| loop {
+                let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some(it) = items.get(i) else { break };
+                if let Err(e) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(it))) {
+                    let msg = e.downcast_ref::<String>().cloned().or_else(|| e.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default();
+                    fails.lock().unwrap().push(format!("{}: {msg}", name(it)));
+                }
+            });
+        }
+    });
+    let mut fails = fails.into_inner().unwrap();
+    fails.sort();
+    assert!(fails.is_empty(), "{} failed:\n{}", fails.len(), fails.join("\n"));
+}

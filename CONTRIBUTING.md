@@ -15,7 +15,7 @@ This needs no game files: the core tests use synthetic fixtures generated in cod
     scripts\test-with-data.ps1 -Data "D:\Games\Cabal\Data" [-Samples <folder with original .map files>] [-Textures <texture library>]
     scripts/test-with-data.sh  <Data> [samples] [textures]
 
-These set `CABAL_DATA`, `CABAL_MAP_SAMPLES` and `CABAL_MAP_TEXTURES`. Data-dependent tests print `skipped: set CABAL_DATA` and pass when the variables are unset.
+These set `CABAL_DATA`, `CABAL_MAP_SAMPLES` and `CABAL_MAP_TEXTURES`. Data-dependent tests print `skipped: set CABAL_DATA` and pass when the variables are unset. The all-maps sweeps run in parallel (up to 8 threads) and report every failing map.
 
 ## Pull requests
 

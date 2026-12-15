@@ -204,10 +204,10 @@ fn synthetic_map_converts_and_opens_clean() {
 #[test]
 fn all_client_maps_convert_and_open_clean() {
     let Some(c) = ctx() else { return eprintln!("skipped: set CABAL_DATA") };
-    for n in world_numbers(&c.data) {
+    cabal_map::testdata::par_each(&world_numbers(&c.data), |n| format!("world {n}"), |&n| {
         let (mcl, conv) = convert(c, n);
         convert_and_open_clean("world", n, &mcl, &conv, &c.data);
-    }
+    });
 }
 
 #[test]

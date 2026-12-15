@@ -187,16 +187,17 @@ const PAINTED: [u32; 4] = [15, 91, 108, 110];
 #[test]
 fn regenerated_minimaps_correlate_with_the_originals() {
     let Some(dir) = data_dir() else { return };
-    let mut checked = 0;
-    for (w, orig_path, mcl_path) in originals(&dir) {
+    let checked = std::sync::atomic::AtomicUsize::new(0);
+    cabal_map::testdata::par_each(&originals(&dir), |(w, ..)| format!("world {w}"), |(w, orig_path, mcl_path)| {
+        let w = *w;
         if PAINTED.contains(&w) || w == 10 || w == 12 {
-            continue;
+            return;
         }
-        let orig = dds::decode(&std::fs::read(&orig_path).unwrap()).unwrap();
+        let orig = dds::decode(&std::fs::read(orig_path).unwrap()).unwrap();
         if orig.w != 512 {
-            continue;
+            return;
         }
-        let mcl = Mcl::load(&mcl_path).unwrap();
+        let mcl = Mcl::load(mcl_path).unwrap();
         let mut o = ExportOptions::new(w);
         o.data_dir = Some(dir.clone());
         let (gen, _) = export::render_image(&mcl, &o);
@@ -212,8 +213,9 @@ fn regenerated_minimaps_correlate_with_the_originals() {
         eprintln!("world {w}: correlation {c:.3}, mirrored {cf:.3}");
         assert!(c > 0.25, "world {w}: correlation {c}");
         assert!(c > cf + 0.15, "world {w}: not better than the mirrored image ({c} vs {cf})");
-        checked += 1;
-    }
+        checked.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    });
+    let checked = checked.into_inner();
     assert!(checked > 0, "no world with both a map and an original minimap");
 }
 

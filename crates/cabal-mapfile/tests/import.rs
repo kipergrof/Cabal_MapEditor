@@ -6,6 +6,8 @@ use cabal_mapfile::convert::{mcl_to_map, quat_from_rot_deg, sound_texture, Optio
 use cabal_mapfile::import::*;
 use cabal_mapfile::MapFile;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Mutex;
 
 fn tmpdir(tag: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("cabal_import_{tag}_{}", std::process::id()));
@@ -299,15 +301,17 @@ fn real_maps_open_clean() {
     let Some(data) = cabal_map::testdata::data_dir() else { return cabal_map::testdata::skipped("real maps") };
     let mut files: Vec<PathBuf> = std::fs::read_dir(data.join("Map")).unwrap().filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.extension().map_or(false, |x| x == "mcl")).collect();
     files.sort();
-    let (mut tested, mut worst_colour) = (0, 0f64);
-    for p in files {
-        let orig = Mcl::load(&p).unwrap();
+    let files: Vec<(usize, PathBuf)> = files.into_iter().enumerate().collect();
+    let (tested, worst_colour) = (AtomicUsize::new(0), Mutex::new(0f64));
+    // one worker per map, each in its own temp dir
+    cabal_map::testdata::par_each(&files, |(_, p)| p.display().to_string(), |(idx, p)| {
+        let orig = Mcl::load(p).unwrap();
         if orig.terrain_count != 1 {
-            continue;
+            return;
         }
         let conv = mcl_to_map(&orig, &Options::new(1)).unwrap();
         // texture files as the export wrote them: decode back into the folder, as BMP
-        let dir = tmpdir(&format!("real{tested}"));
+        let dir = tmpdir(&format!("real{idx}"));
         for t in &conv.new_textures {
             let q = dir.join(t.rel.replace('\\', "/"));
             std::fs::create_dir_all(q.parent().unwrap()).unwrap();
@@ -331,10 +335,14 @@ fn real_maps_open_clean() {
         eprintln!("{}: blocks not equal: {odd:?} {flags:?}", p.display());
         assert!(odd.len() <= 4, "{}: terrain blocks differ: {odd:?}", p.display());
         let mae = imp.color_maps.iter().zip(&orig.color_maps).map(|(a, b)| colour_mae(a, b)).sum::<f64>() / 64.0;
-        worst_colour = worst_colour.max(mae);
+        {
+            let mut w = worst_colour.lock().unwrap();
+            *w = w.max(mae);
+        }
         assert!(mae < 3.0, "{}: colour MAE {mae}", p.display());
         let _ = std::fs::remove_dir_all(&dir);
-        tested += 1;
-    }
+        tested.fetch_add(1, Ordering::Relaxed);
+    });
+    let (tested, worst_colour) = (tested.into_inner(), worst_colour.into_inner().unwrap());
     eprintln!("{tested} real maps imported, worst mean colour error {worst_colour:.3}");
 }

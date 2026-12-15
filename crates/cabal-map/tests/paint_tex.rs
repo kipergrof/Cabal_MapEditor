@@ -194,24 +194,22 @@ fn add_texture_appends_dedups_and_validates() {
 #[test]
 fn real_maps_paint_and_reopen() {
     let Some(dir) = common::map_dir() else { return cabal_map::testdata::skipped("texture brush on real maps") };
-    let (mut n, mut skipped_total) = (0, 0);
-    for e in std::fs::read_dir(dir).unwrap() {
-        let p = e.unwrap().path();
-        if p.extension().map_or(true, |x| x != "mcl") {
-            continue;
-        }
-        let raw = std::fs::read(&p).unwrap();
+    let mut files: Vec<_> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|x| x == "mcl")).collect();
+    files.sort();
+    let (n, skipped_total) = (std::sync::atomic::AtomicUsize::new(0), std::sync::atomic::AtomicUsize::new(0));
+    cabal_map::testdata::par_each(&files, |p| p.display().to_string(), |p| {
+        let raw = std::fs::read(p).unwrap();
         let mut m = Mcl::parse(&raw).unwrap();
         let tex = usable_textures(&m);
         if tex.len() < 2 {
-            continue;
+            return;
         }
         let name = p.file_name().unwrap().to_str().unwrap().to_string();
         let (cx, cz) = (96.0, 96.0);
         let before = extract_layers(&m);
         for (mode, t) in [(TexMode::Layer1, tex[0]), (TexMode::Layer2, tex[1]), (TexMode::Alpha, 0)] {
             let r = paint_texture(&mut m, &brush(mode, t, cx, cz, 6.0, 0.7, 0.6)).unwrap_or_else(|e| panic!("{name}: {e}"));
-            skipped_total += r.skipped_blocks.len();
+            skipped_total.fetch_add(r.skipped_blocks.len(), std::sync::atomic::Ordering::Relaxed);
         }
         // blocks that were skipped must be byte-identical to the original; the others reopen
         let again = Mcl::parse(&m.to_bytes(&name)).unwrap();
@@ -225,8 +223,9 @@ fn real_maps_paint_and_reopen() {
             assert!(cabal_map::terrain_mesh::compare_blocks(&m.blocks[j], &orig.blocks[j]).exact, "{name}: skipped block {j} changed");
         }
         assert_eq!(extract_layers(&m).layers.coord_size.len(), before.layers.coord_size.len());
-        n += 1;
-    }
+        n.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    });
+    let (n, skipped_total) = (n.into_inner(), skipped_total.into_inner());
     eprintln!("{n} real maps painted and reopened, {skipped_total} blocks skipped as not-plain");
     assert!(n >= 1);
 }
