@@ -2,7 +2,8 @@
 //! Prefab files live in `<workspace>/prefabs/<name>.prefab.json`; they hold model references and
 //! relative transforms only — no model data.
 use super::{tool, Out, Sessions, ToolResult, A};
-use cabal_map::edit::{NewEntity, Rect};
+use cabal_map::edit::{quat_mul, NewEntity, Rect};
+use cabal_map::group::rotate_vec;
 use cabal_map::mcl::CELL;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -30,13 +31,16 @@ fn validate_name(name: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn rotate_xz(dx: f32, dz: f32, degrees: i32) -> (f32, f32) {
-    match degrees % 360 {
-        90 | -270 => (-dz, dx),
-        180 | -180 => (-dx, -dz),
-        270 | -90 => (dz, -dx),
-        _ => (dx, dz),
-    }
+/// Yaw quaternion (degrees about +Y): offsets and object rotations of a turned prefab use the same one, so the group
+/// turns as a whole and pieces that lined up still line up.
+fn yaw_q(degrees: i32) -> [f32; 4] {
+    let h = (degrees as f32).to_radians() / 2.0;
+    [0.0, h.sin(), 0.0, h.cos()]
+}
+
+/// Water surface meshes belong to the map's water, not to a group of objects.
+fn is_water(model: &str) -> bool {
+    model.to_lowercase().ends_with(".ewt")
 }
 
 // ---- tool handlers --------------------------------------------------------------------------------------------
@@ -74,16 +78,24 @@ fn save(s: &mut Sessions, a: &A) -> ToolResult {
 
     // collect entities inside rect
     let mut entities = Vec::new();
+    let mut water = 0;
     for e in &sess.ed.mcl.entities {
         let ecx = (e.pos[0] / CELL).floor() as i32;
         let ecz = (e.pos[2] / CELL).floor() as i32;
         if rect.contains(ecx, ecz) {
             let model = sess.ed.mcl.stuff_name(e.stuff);
+            if is_water(&model) {
+                water += 1;
+                continue;
+            }
+            // bounds travel with the prefab: placing it needs no .EBM file
+            let bounds = sess.ed.mcl.stuffs.get(e.stuff as usize).map(|st| json!([st.vmin, st.vmax]));
             entities.push(json!({
                 "model": model,
                 "pos": [e.pos[0] - pivot_world[0], e.pos[1] - pivot_world[1], e.pos[2] - pivot_world[2]],
                 "rot": e.rot,
                 "scale": e.scale,
+                "bounds": bounds,
             }));
         }
     }
@@ -120,7 +132,8 @@ fn save(s: &mut Sessions, a: &A) -> ToolResult {
     let json_str = serde_json::to_string_pretty(&prefab).map_err(|e| e.to_string())?;
     std::fs::write(&path, json_str).map_err(|e| format!("{}: {e}", path.display()))?;
 
-    Ok(vec![Out::Text(format!("saved prefab '{}': {} entities, pivot ({},{})", name, n, cx, cz))])
+    let note = if water > 0 { format!("; {water} water surface mesh(es) left out (water belongs to the map: map_set_water)") } else { String::new() };
+    Ok(vec![Out::Text(format!("saved prefab '{}': {} entities, pivot ({},{}){}", name, n, cx, cz, note))])
 }
 
 fn list(s: &mut Sessions, _a: &A) -> ToolResult {
@@ -133,7 +146,7 @@ fn list(s: &mut Sessions, _a: &A) -> ToolResult {
     let mut count = 0;
     for entry in entries.flatten() {
         let p = entry.path();
-        if p.extension().and_then(|e| e.to_str()) == Some("json") && p.file_stem().and_then(|s| s.to_str()).map_or(false, |s| s.ends_with(".prefab")) {
+        if p.extension().and_then(|e| e.to_str()) == Some("json") && p.file_stem().and_then(|s| s.to_str()).is_some_and(|s| s.ends_with(".prefab")) {
             let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("");
             let name = stem.trim_end_matches(".prefab");
             let n_entities = std::fs::read_to_string(&p)
@@ -194,7 +207,8 @@ fn place(s: &mut Sessions, a: &A) -> ToolResult {
         ))]);
     }
 
-    // build NewEntity list
+    // build NewEntity list; offsets and rotations turn by the same quaternion
+    let q = yaw_q(rotate);
     let mut items: Vec<NewEntity> = Vec::with_capacity(entities.len());
     for (i, ent) in entities.iter().enumerate() {
         let model = ent["model"].as_str().ok_or_else(|| format!("entity {}: missing model", i))?;
@@ -207,8 +221,8 @@ fn place(s: &mut Sessions, a: &A) -> ToolResult {
             pos_arr[1].as_f64().unwrap_or(0.0) as f32,
             pos_arr[2].as_f64().unwrap_or(0.0) as f32,
         );
-        let (rdx, rdz) = rotate_xz(dx * scale, dz * scale, rotate);
-        let pos = [pivot_world[0] + rdx, pivot_world[1] + dy * scale, pivot_world[2] + rdz];
+        let off = rotate_vec(q, [dx * scale, 0.0, dz * scale]);
+        let pos = [pivot_world[0] + off[0], pivot_world[1] + dy * scale, pivot_world[2] + off[2]];
 
         let rot = if let Some(ra) = ent["rot"].as_array() {
             if ra.len() == 4 {
@@ -230,7 +244,13 @@ fn place(s: &mut Sessions, a: &A) -> ToolResult {
             [scale; 3]
         };
 
-        items.push(NewEntity { model: model.to_string(), pos, rot, scale: ent_scale, bounds: None });
+        if is_water(model) {
+            continue;
+        }
+        let rot = quat_mul(q, rot);
+        let f3 = |v: &Value| -> Option<[f32; 3]> { let a = v.as_array().filter(|a| a.len() == 3)?; Some([a[0].as_f64()? as f32, a[1].as_f64()? as f32, a[2].as_f64()? as f32]) };
+        let bounds = ent["bounds"].as_array().filter(|b| b.len() == 2).and_then(|b| Some((f3(&b[0])?, f3(&b[1])?)));
+        items.push(NewEntity { model: model.to_string(), pos, rot, scale: ent_scale, bounds });
     }
 
     let sess = s.session_a(a)?;

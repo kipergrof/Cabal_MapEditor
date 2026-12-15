@@ -101,3 +101,40 @@ fn delete_prefab_removes_file() {
 
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn turned_prefab_keeps_its_pieces_lined_up() {
+    use cabal_map::group::{rotate_vec, yaw_of};
+    let (mut s, tmp) = setup("turn");
+    // two wall pieces end to end along +X, both yaw 0 (the tiny map's table already has house.EBM)
+    for x in [8050.0f32, 8250.0] {
+        call_tool("map_add_entity", &json!({"model": "Object\\test\\house.EBM", "pos": [x, 0.0, 8050.0]}), &mut s).unwrap();
+    }
+    call_tool("prefab_save", &json!({"name": "wall2", "rect": [80, 80, 82, 80]}), &mut s).unwrap();
+    let n0 = s.sessions.values().next().unwrap().ed.mcl.entities.len();
+    call_tool("prefab_place", &json!({"name": "wall2", "at": [150, 150], "rotate": 90}), &mut s).unwrap();
+    let m = &s.sessions.values().next().unwrap().ed.mcl;
+    let (a, b) = (&m.entities[n0], &m.entities[n0 + 1]);
+    // both pieces turned by 90 degrees
+    for e in [a, b] {
+        let y = yaw_of(e.rot).rem_euclid(360.0);
+        assert!((y - 90.0).abs() < 0.5, "piece yaw {y}");
+    }
+    // b is still one piece length along a's own +X
+    let along = rotate_vec(a.rot, [200.0, 0.0, 0.0]);
+    assert!((b.pos[0] - a.pos[0] - along[0]).abs() < 0.5 && (b.pos[2] - a.pos[2] - along[2]).abs() < 0.5, "a {:?} b {:?} expected offset {:?}", a.pos, b.pos, along);
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn water_is_left_out_and_bounds_travel_with_the_prefab() {
+    let (mut s, tmp) = setup("water");
+    call_tool("map_add_entity", &json!({"model": "Object\\test\\house.EBM", "pos": [6050.0, 0.0, 6050.0]}), &mut s).unwrap();
+    call_tool("map_add_entity", &json!({"model": "Object\\test\\sea.ewt", "pos": [6050.0, 0.0, 6150.0], "bounds_min": [0.0, -50.0, 0.0], "bounds_max": [1600.0, -45.0, 1600.0]}), &mut s).unwrap();
+    let t = text(call_tool("prefab_save", &json!({"name": "camp", "rect": [60, 60, 61, 61]}), &mut s).unwrap());
+    assert!(t.contains("1 entities") && t.contains("water surface"), "{t}");
+    let p = std::fs::read_to_string(tmp.join("ws").join("prefabs").join("camp.prefab.json")).unwrap();
+    assert!(p.contains("\"bounds\""), "{p}");
+    call_tool("prefab_place", &json!({"name": "camp", "at": [200, 200]}), &mut s).unwrap();
+    let _ = std::fs::remove_dir_all(&tmp);
+}
