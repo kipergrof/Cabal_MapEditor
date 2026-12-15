@@ -28,6 +28,7 @@ pub mod settings;
 pub mod style_tools;
 pub mod texpaint;
 mod scatter_tool;
+pub mod terrain_gen;
 mod walk_tool;
 mod patterns_tool;
 
@@ -337,6 +338,9 @@ impl Sessions {
         }
         if patterns_tool::OWNS.contains(&name) {
             return patterns_tool::call(self, name, &a);
+        }
+        if terrain_gen::OWNS.contains(&name) {
+            return terrain_gen::call(self, name, &a);
         }
         if name == "map_view" {
             server::preload_overlays(self, &a);
@@ -1003,6 +1007,7 @@ pub fn tool_defs(attached: bool) -> Vec<Value> {
     v.extend(texpaint::tool_defs());
     v.extend(scatter_tool::tool_defs());
     v.extend(patterns_tool::tool_defs());
+    v.extend(terrain_gen::tool_defs());
     if attached {
         for t in v.iter_mut() {
             if t["name"] == "map_view" {

@@ -25,6 +25,7 @@ png = "0.17"
 cabal-minimap = { path = "../cabal-minimap" }
 cabal-style = { path = "../cabal-style" }
 cabal-patterns = { path = "../cabal-patterns" }
+cabal-terraingen = { path = "../cabal-terraingen" }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects"] }

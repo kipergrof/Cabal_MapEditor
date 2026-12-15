@@ -1,0 +1,13 @@
+[package]
+name = "cabal-terraingen"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Deterministic terrain generator for CABAL .mcl maps: plan-driven heights, walkability and ground textures"
+
+[dependencies]
+cabal-map = { path = "../cabal-map" }
+cabal-map-bake = { path = "../cabal-map-bake" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

@@ -6,6 +6,7 @@ mod minimap;
 mod patterns;
 mod spawns;
 mod style;
+mod terrain;
 
 use cabal_map::edit::Rect;
 use cabal_map::mcl::{client_block_md5, md5_field, Mcl};
@@ -32,6 +33,7 @@ const USAGE: &str = "cabal-map <command>
   to-map <mcl> [--out <dir>] [--data <original-editor Data dir>] [--textures <dir>] [--samples <dir>] [--keep-shop] [--overwrite] [--world N]
   from-map <world.map> -o <out.mcl> [--version 0x3ED] [--textures <MapTexture dir>] [--overwrite]   (.m/.ms/.msr beside the .map are read; models need the client Data folder: --data-dir)
   autofill <mcl> [--rect|--block|--entities] [--mode add|replace] [--band lo,hi] [--min-cover F] [-o out.mcl] [--compare] [--sweep] [--render prefix]   (cabal-map autofill --help)
+  terrain-gen <mcl> -o <out.mcl> [--preset NAME] [--seed N] [--plan plan.json] [--settings s.json] [--region x0,z0,x1,z1] [--preview out.png] ...   (cabal-map terrain-gen --help)
   mcp [--attach | --headless] [--allow-overwrite]
   bake <mcl> -o <out.mcl> [--before <old.mcl>] [--mode relight|full] [--scope changes|whole|rect|entities] [--dry-run] [--preview out.png] ...   (cabal-map bake --help)
   style model|find|map|themes|eval|stats ...   model colours, roles, themes, map colour schemes (cabal-map style)
@@ -133,6 +135,12 @@ fn main() -> ExitCode {
         }
         "autofill" => autofill::run(rest),
         "patterns" => patterns::run(rest),
+        "terrain-gen" if rest.iter().any(|a| a == "--survey") => terrain::survey_cmd(rest),
+        "terrain-gen" if rest.iter().any(|a| a == "--help") => {
+            println!("{}", terrain::USAGE);
+            Ok(true)
+        }
+        "terrain-gen" => terrain::run(rest),
         "settings" => {
             let a = Args::parse(rest, &[]);
             let st = settings_from(&a);

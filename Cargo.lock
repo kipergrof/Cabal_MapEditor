@@ -226,6 +226,7 @@ dependencies = [
  "cabal-patterns",
  "cabal-server-data",
  "cabal-style",
+ "cabal-terraingen",
  "serde_json",
 ]
 
@@ -260,6 +261,7 @@ dependencies = [
  "cabal-patterns",
  "cabal-server-data",
  "cabal-style",
+ "cabal-terraingen",
  "dirs",
  "png 0.17.16",
  "serde",
@@ -313,6 +315,16 @@ dependencies = [
  "cabal-ebm",
  "cabal-map",
  "png 0.17.16",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "cabal-terraingen"
+version = "0.3.0"
+dependencies = [
+ "cabal-map",
+ "cabal-map-bake",
  "serde",
  "serde_json",
 ]
