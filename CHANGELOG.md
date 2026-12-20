@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.4.1
+
 - Fix: models in view are no longer dropped and reloaded in a loop (coloured boxes instead of buildings) when a map needs more than the "GPU MB" budget. They may use up to twice the budget; beyond that loading stops and the 3D view says so. Self-test steps 960..967.
 
 ## 0.4.0
