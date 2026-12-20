@@ -3,6 +3,7 @@
 pub mod calibrate;
 pub mod dds;
 pub mod export;
+pub mod hires;
 pub mod layout;
 pub mod models;
 pub mod objects;

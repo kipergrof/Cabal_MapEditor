@@ -57,13 +57,19 @@ pub struct Target {
     pub w: usize,
     pub h: usize,
     pub ppc: f32,
+    /// Pixel offset of this target inside the full map-space image (tiled renders); 0 = the whole map.
+    pub ox: f32,
+    pub oy: f32,
     pub rgba: Vec<[f32; 4]>,
     pub depth: Vec<f32>,
 }
 
 impl Target {
     pub fn new(w: usize, h: usize, ppc: f32) -> Target {
-        Target { w, h, ppc, rgba: vec![[0.0; 4]; w * h], depth: vec![f32::NEG_INFINITY; w * h] }
+        Target::at(w, h, ppc, 0.0, 0.0)
+    }
+    pub fn at(w: usize, h: usize, ppc: f32, ox: f32, oy: f32) -> Target {
+        Target { w, h, ppc, ox, oy, rgba: vec![[0.0; 4]; w * h], depth: vec![f32::NEG_INFINITY; w * h] }
     }
 }
 
@@ -128,7 +134,7 @@ fn draw_part(tg: &mut Target, model: &Model, part: &Part, world: &[V], terrain: 
                 }
                 let h = w0 * a.h + w1 * b.h + w2 * c.h;
                 let o = y * tg.w + x;
-                if h <= tg.depth[o] || h < terrain(px / tg.ppc * CELL, py / tg.ppc * CELL) - 30.0 {
+                if h <= tg.depth[o] || h < terrain((px + tg.ox) / tg.ppc * CELL, (py + tg.oy) / tg.ppc * CELL) - 30.0 {
                     continue;
                 }
                 let mut col = [part.diffuse[0] * 255.0, part.diffuse[1] * 255.0, part.diffuse[2] * 255.0, 255.0];
@@ -168,9 +174,17 @@ pub fn draw(tg: &mut Target, mcl: &Mcl, inst: &[Instance], shade: Shading) {
                     let nl = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1e-6);
                     // a surface facing the camera (+Y) is fully lit; walls seen edge-on keep a floor so they do not turn black
                     let up = (n[1] / nl).abs();
-                    V { x: (r[0] + i.pos[0]) / CELL * ppc, y: (r[2] + i.pos[2]) / CELL * ppc, h: r[1] + i.pos[1], u: m.uvs[k][0], v: m.uvs[k][1], l: 1.0 - shade.light + shade.light * (0.55 + 0.45 * up) }
+                    V { x: (r[0] + i.pos[0]) / CELL * ppc - tg.ox, y: (r[2] + i.pos[2]) / CELL * ppc - tg.oy, h: r[1] + i.pos[1], u: m.uvs[k][0], v: m.uvs[k][1], l: 1.0 - shade.light + shade.light * (0.55 + 0.45 * up) }
                 })
                 .collect();
+            let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
+            for v in &world {
+                lo = [lo[0].min(v.x), lo[1].min(v.y)];
+                hi = [hi[0].max(v.x), hi[1].max(v.y)];
+            }
+            if hi[0] < 0.0 || hi[1] < 0.0 || lo[0] > tg.w as f32 || lo[1] > tg.h as f32 {
+                continue;
+            }
             for part in &m.parts {
                 draw_part(tg, m, part, &world, &terrain, pass, shade.foliage_opacity);
             }
@@ -186,6 +200,12 @@ pub fn threads() -> usize {
 /// Renders instances with all cores: each worker draws a share into its own target, the targets are merged by depth.
 /// Blended parts are drawn per worker and merged the same way (order between workers is by height, not by draw order).
 pub fn draw_parallel(w: usize, h: usize, ppc: f32, mcl: &Mcl, inst: &[Instance], shade: Shading) -> Target {
+    draw_parallel_at(w, h, ppc, 0.0, 0.0, mcl, inst, shade)
+}
+
+/// Same for a window whose top-left pixel is (`ox`, `oy`) of the full map-space image.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_parallel_at(w: usize, h: usize, ppc: f32, ox: f32, oy: f32, mcl: &Mcl, inst: &[Instance], shade: Shading) -> Target {
     let n = threads().min(inst.len().max(1));
     let chunk = inst.len().div_ceil(n).max(1);
     let mut parts: Vec<Target> = Vec::new();
@@ -194,7 +214,7 @@ pub fn draw_parallel(w: usize, h: usize, ppc: f32, mcl: &Mcl, inst: &[Instance],
             .chunks(chunk)
             .map(|c| {
                 s.spawn(move || {
-                    let mut t = Target::new(w, h, ppc);
+                    let mut t = Target::at(w, h, ppc, ox, oy);
                     draw(&mut t, mcl, c, shade);
                     t
                 })
@@ -205,7 +225,7 @@ pub fn draw_parallel(w: usize, h: usize, ppc: f32, mcl: &Mcl, inst: &[Instance],
         }
     });
     let mut it = parts.into_iter();
-    let mut out = it.next().unwrap_or_else(|| Target::new(w, h, ppc));
+    let mut out = it.next().unwrap_or_else(|| Target::at(w, h, ppc, ox, oy));
     for p in it {
         for k in 0..out.depth.len() {
             if p.depth[k] > out.depth[k] {

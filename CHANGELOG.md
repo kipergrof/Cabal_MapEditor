@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- High-resolution top-down map render (#46): new example `cabal-minimap/examples/hires.rs` and module `cabal_minimap::hires` render a world north-up at any pixels per cell (tiles of 32x32 cells, so 16384 px at 64 px/cell fits in memory), with ground, water tint and objects at full detail, the 8 px-per-cell colour map upsampled bilinearly, a 2x box-downsampled series and a 1024-px tile pyramid. `--tone match` (default) fits a per-channel monotone curve (quantile match at 1/5/25/50/75/95/99 %) to the game's own `UI/Map/<N>_Max.dds`; `--tone none` leaves the render untouched. `objects::Target` gained a window offset (`draw_parallel_at`).
+
 ## 0.4.1
 
 - Fix: models in view are no longer dropped and reloaded in a loop (coloured boxes instead of buildings) when a map needs more than the "GPU MB" budget. They may use up to twice the budget; beyond that loading stops and the 3D view says so. Self-test steps 960..967.

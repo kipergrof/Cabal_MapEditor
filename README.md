@@ -290,6 +290,13 @@ MCP: `map_autofill_blocked` (`rect` / `block` / `entities`, `band`, `min_cover`,
     cabal-map minimap world_02.mcl --compare "D:\Games\Cabal\Data\UI\Map\2_Max.dds" --side-by-side cmp.png
     cabal-map minimap --survey "D:\Games\Cabal\Data" [--worlds 1,2] [--search] [--fit-tone]
 
+High-resolution render (cargo example, not part of `cabal-map`): top-down, north up, tiled, for zoomable big maps:
+
+    cargo build --release -p cabal-minimap --examples
+    target\release\examples\hires.exe <world_NN.mcl> <client Data dir> <out dir> <name> [--ppc 64] [--tone match|none] [--world N] [--combine add|mod2x] [--no-objects] [--no-water] [--crop x0,z0,w,h] [--no-pyramid]
+
+Writes `<name>_16k.png`, `_8k.png`, `_4k.png` (for `--ppc 64`) and `<name>/<level>/<x>_<y>.png` (1024-px tiles, levels 1k..16k). `--tone match` fits a monotone per-channel curve to the game's `<Data>\UI\Map\<N>_Max.dds`; `--crop` (cells) writes one `<name>.png` for inspection.
+
 Not drawn: effects (`.efx`, `.eps`), billboards, water animation and shadows; the original images of a few dungeon worlds are painted schematics that no render reproduces.
 
 ## Autosave and crash recovery
