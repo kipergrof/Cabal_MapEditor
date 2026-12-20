@@ -255,6 +255,16 @@ File > New map..., `cabal-map new` and the MCP tool `map_new` create a flat 256x
 
 The colour map of a new map is the neutral colour the game leaves the texture unchanged with (RGB 131,129,131; half range), so the editor's 2D and 3D views show it grey; `cabal-map render --kind textured` shows the ground textures. Generated maps are **not verified in the real client** and need an `xdata.enc` entry like any map with a changed header; details and the list of guessed fields: `docs/mcl-format.md`.
 
+## Terrain generator
+
+`cabal-map terrain-gen` and the MCP tool `map_generate_terrain` shape the ground of a map: hills, valleys, plateaus, cliffs, rim mountains and ravines, with ground textures picked from the map's own table and the colour map re-lit. A plan (JSON) names open areas, paths, points that must stay connected and areas to leave untouched; the result is the same for the same seed. There is no panel for it in the editor.
+
+    cabal-map terrain-gen <in.mcl> -o <out.mcl> --preset forest-hills --seed 7 --preview out.png
+    cabal-map terrain-gen --new --donor <map.mcl> -o <out.mcl> --plan plan.json
+    cabal-map terrain-gen --print-settings --preset snowy-valleys     # edit and pass with --settings
+
+Presets: `snowy-valleys`, `desert-canyon`, `forest-hills`, `flat-arena-rim`. All options: `cabal-map terrain-gen --help`.
+
 ## Auto-fill walkability
 
 Blocked cells under walls, rocks and pillars can be proposed from the models themselves: **Tools > Auto-fill blocked cells** (needs the Data folder). Every `.ebm` mesh is placed exactly as the viewport draws it and sampled densely; each 100-unit cell is divided into 8x8 bins and a bin counts when a surface point lies inside the **height band** above the terrain at that point. A cell is proposed when the share of occupied bins reaches **min coverage**. Overhead arches and roofs above the band and flat decals below it do not block; thin vertical walls count because the surface is sampled, not its ground projection.
@@ -356,7 +366,7 @@ Any other MCP client: configure a stdio server with the command `C:\Tools\CabalM
 
 Modes:
 - **Headless** (`--headless`, or no GUI running): maps live in the `cabal-map` process; `map_save` writes new files under the workspace.
-- **Attached** (`--attach`; the default when the GUI is running): every tool call is forwarded to the GUI and runs on the document you are looking at, in the same undo history. Extra tools `map_focus` / `map_select` move your view; `map_view {"screenshot": true}` returns the real 3D viewport. The "Allow AI edits" switch in the status bar (or `--no-ai-edits`) makes edit tools fail while read tools keep working.
+- **Attached** (`--attach`; the default when the GUI is running): every tool call is forwarded to the GUI and runs on the document you are looking at, in the same undo history. Extra tools `map_focus` / `map_select` / `map_camera` move your view; `map_view {"screenshot": true}` returns the real 3D viewport. The "Allow AI edits" switch in the status bar (or `--no-ai-edits`) makes edit tools fail while read tools keep working.
 
 `map_new` arguments (all optional): `version`, `height`, `border`, `textures` (file paths), `texture_size`, `donor` (+ `donor_textures`, `donor_environment`), `base_texture`; it opens the new map as the current document (in attached mode: in the editor, like `map_open`).
 
@@ -369,6 +379,8 @@ Model tools (work without an open map, headless or attached):
 
 Typical flow: `map_open` (or `map_new`), `map_view`, edits, `map_diff`, `map_validate`, `map_save` (with `tmap_base` to also write the synced server tmap), `map_export_map`.
 
+Building a whole map or a large area: `map_generation_brief`, `map_new`, `map_design_plan`, `map_generate_terrain`, then per region `map_examples`, `map_place_group` / `map_place_path` / `map_scatter`, and review with `map_view` (`plan`, `facing`), `map_camera` and `map_critique`.
+
 ### MCP tools
 
 All tools take an optional `map` (session id from `map_open`, default: the last opened map). Rects are `[x0,z0,x1,z1]` cells, inclusive, 0..255 (1 cell = 100 world units).
@@ -378,7 +390,7 @@ All tools take an optional `map` (session id from `map_open`, default: the last 
 | `map_open` | Open a `.mcl` or a `.map` (+ `.m/.ms/.msr`; options `textures_dir`, `version`) in memory (never modified); returns a session id |
 | `map_new` | Create a flat 256x256-cell map (ground textures from files and/or a donor `.mcl`, optional blocked border) and open it as a session; unsaved until `map_save` |
 | `map_info` | Header, counts, height range, blocked cells, undo depth |
-| `map_view` | Top-down PNG of a rect/block: `overlays` (blocked, grid, entities, npcs, warps, water), `kind` (view, heightmap, attr), `ground: true` for the composed ground look (default: colour map only); a rect end of 256 is read as 255. Attached: `screenshot: true` returns the real 3D viewport |
+| `map_view` | Top-down PNG of a rect/block: `overlays` (blocked, grid, entities, npcs, warps, water; `plan` = numbered design-plan regions, `facing` = the front of each object), `kind` (view, heightmap, attr), `ground: true` for the composed ground look (default: colour map only); a rect end of 256 is read as 255. Attached: `screenshot: true` returns the real 3D viewport |
 | `map_get_cells` | Text grid of walkable/blocked cells (max 4096 cells) with a height summary |
 | `map_list_entities`, `map_list_npcs`, `map_list_warps`, `map_list_models`, `map_list_textures` | Listings (model names are relative to `Data\Object`) |
 | `map_add_entity` | Place a model; a model that is not in the table yet gets an entry from its `.EBM` header, stored exactly as given |
@@ -401,17 +413,31 @@ All tools take an optional `map` (session id from `map_open`, default: the last 
 | `map_paint_image` | Blend an RGBA image into the colour map (base64, per-pixel alpha) |
 | `map_scatter` | Model brush: scatter a weighted palette over a `region` (circle, stroke, rect, polygon, cells) on the visual ground; `density`, `seed`, `cluster`, `masks`, per-model `scale`, `yaw`, `spacing`, `snap`, `max_tilt`; `dry_run` reports counts and why spots were rejected; `mark_blocked`; one undo step. Repeating a call over the same region adds nothing once the density is reached |
 | `map_scatter_erase` | Remove objects in a `region`: only `models`, or `all`; `dry_run` counts |
+| `map_place_group` | Place an `anchor` model and `items` by relation (near, around, along, against, front, behind, left, right); positions come from the model bounds. `grid`, `avoid`, `clear`, `dry_run`, `preview`; one undo step |
+| `map_place_path` | Repeat a `model` along a polyline of `points` (fences, walls, roads): `spacing`, `align`, `corner_model`; `width` + `blocked` also set or clear the cells along it; `preview`; one undo step |
+| `prefab_save`, `prefab_list`, `prefab_place`, `prefab_delete` | Save the objects of a `rect` as a named prefab in `<workspace>/prefabs/` (model references only, no model data), list them, place one at a cell (`rotate` 0/90/180/270, `scale`, `preview`; one undo step), delete the file |
+| `map_generate_terrain` | Generate terrain from a `preset`, `settings` and a `plan` (open areas, paths, points that must stay connected, areas to keep); `dry_run` returns a report and a preview; one undo step. See Terrain generator |
+| `map_generation_brief` | First call when designing a map: layout plan, terrain settings, model palettes and scatter passes measured from real maps of a `style` (desert, snow, jungle, city, dungeon, lake); `regions`, `seed`, `json`. Read-only |
+| `map_design_plan` | `action` set / get / clear: the concept, named regions (theme, shape, landmark) and passages of the open map; checks overlaps, sizes and walkable routes, and reports what is built per region |
+| `map_examples` | Real areas of the learned maps that match `keywords` (and `style`), each with its anchor, the models around it and a ready `map_place_group` item. Read-only |
+| `map_critique` | Compare the open map's objects with the placement habits of real maps (chains, 90-degree grid, scale, usual neighbours) and judge the regions of the design plan; findings with example cells. Read-only |
+| `map_heatmap` | PNG + statistics: `kind` spawn_density, walkable, walk_distance (from the warps), empty_ground or height. Read-only |
+| `map_compare`, `map_restore` | Differences to another `.mcl` (`other`, `rect`, `preview`); copy `what` (height, attr, textures, entities) from it into the open map, one undo step. `entities` replaces the full entity / NPC / warp lists, not only those in `rect` |
+| `map_zones_info`, `map_zones_view` | Sound and ambience zones: ids with cell counts and sound files; colour-coded PNG of a `layer` |
+| `map_paint_zone`, `map_set_ambience_zone` | Set a zone id on a `rect` of the sound or ambience `layer`; set the sound files and mix ratios of an ambience zone. One undo step each |
 | `map_path` | Is there a walkable route between two cells? `from`, `to`, `max_cells`; reachable, steps, length, cell list or the reason (read-only) |
 | `map_undo`, `map_redo`, `map_diff`, `map_validate` | History, change summary, structural checks |
 | `map_save` | Write a new `.mcl`; with `tmap_base` also the synced server tmap: the blocked bit is synced over the whole 256x256 grid by default, `sync_rect` restricts it to the edited area and keeps the base elsewhere |
 | `map_export_map` | Export to the original editor's `.map` source |
 | `map_focus`, `map_select` | Attached only: move the user's view / get and set the selection (`entities` list, `entity`, `add`, `clear`; returns the selected ids) |
+| `map_camera` | Attached only: point the 3D view at a `cell` (`dist`, `pitch`, `yaw`, `blocked` layer), then `map_view {"screenshot": true}` |
 | `map_export_minimap` | Render the map top-down and write `<out_dir>/UI/Map/<world>_Max.dds` (+ PNG preview); returns the paths and a small preview image. Options: `world`, `preset` (`match-originals`, `plain`), `format` (`dxt3`, `dxt1`, `argb`), `size`, `mips`, `objects`, `water`, `data_dir`, `overwrite` |
 | `patterns_style`, `patterns_similar`, `patterns_score` | Learned style of a map folder (`maps_dir`, default the Data folder; `only`, `exclude`, `refresh`): short profile or `detail`, `open_map` adds the open map; similar places to a `rect` of the open map; style score of the open map (unsaved edits included) per aspect with findings and copy guard, or of a `rect`. Read-only |
 | `model_describe`, `models_find_style`, `style_themes`, `map_colour_scheme`, `map_misfits` | Model style: role, themes and colours of a model; find models by theme / role / colour / fit; list themes; colour scheme of a map or area (open map or `map_name`, `rect` / `block`); placed models that do not fit their area. See `docs/style.md` |
 | `map_playtest` | Attached only, and only when the user enabled `allow_mcp_test_run`: start / status / stop of the configured test command. It cannot set the command |
 | `spawns_list` | Server spawn rectangles of the map's world (species level/HP from `Mobs.scp`) plus blocked-cell / outside-map issues; needs `server_data_dir`, world from the map file name or `world` |
 | `spawn_add`, `spawn_update`, `spawn_delete` | Add, change or delete a server spawn (index from `spawns_list`); in memory until `server_save` |
+| `spawn_brush` | Fill the walkable cells of a `rect` with spawn rectangles of a `species` (`density`, `size`, `spacing`, `interval`), or `erase` those that overlap it; `preview` returns a PNG. In memory until `server_save` |
 | `npcs_list`, `npc_move` | Server NPC rows with gate destinations (not the `.mcl` markers of `map_list_npcs`); move one to a cell |
 | `warps_list` | Warp arrival cells in this world and the gate NPCs that offer warps |
 | `server_save` | Write the changed server files below `<workspace>/server_data` (never into the server Data folder). `map_view` also takes the overlays `spawns`, `server_npcs`, `server_warps` |
@@ -435,6 +461,8 @@ The GUI's control endpoint is newline-delimited JSON on `127.0.0.1` only (defaul
     cabal-map bake <mcl> -o <out.mcl> [--before <old.mcl>] [--mode relight|full] [--scope changes|whole|rect|entities] [--dry-run] [--preview out.png] ...   (cabal-map bake --help)
     cabal-map autofill <mcl> [--rect x0,z0,x1,z1 | --block N | --entities id,..] [--mode add|replace] [--band lo,hi] [--min-cover F] [--fill N] [--no-default-exclude] [-o out.mcl] [--compare | --sweep]
     cabal-map patterns <scan|profile|similar|score|validate> ...   (see Placement patterns)
+    cabal-map style <model|find|map|themes|eval|stats> ...   (see Model style)
+    cabal-map terrain-gen <in.mcl> -o <out.mcl> [--preset NAME] [--seed N] [--plan plan.json] [--settings settings.json] [--region x0,z0,x1,z1] [--preview out.png] [--dry-run] ...   (see Terrain generator)
     cabal-map mcp [--attach | --headless] [--allow-overwrite]
     cabal-map settings
 
