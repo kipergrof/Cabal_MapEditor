@@ -1083,7 +1083,7 @@ impl App {
             ui.checkbox(&mut rs.show_unsupported, "Show unsupported objects as boxes").on_hover_text("water, fx, particles, glass, groups ... are not drawn by this editor; the toggle shows their stuff bounds as muted boxes (effects and glass have their own toggle in the View menu)");
             ui.checkbox(&mut rs.cull_small, "Cull sub-pixel objects");
             ui.add(egui::Slider::new(&mut rs.draw_distance, 2000.0..=60000.0).logarithmic(true).text("draw distance"));
-            ui.add(egui::Slider::new(&mut rs.gpu_budget_mb, 64..=4096).logarithmic(true).text("GPU MB"));
+            ui.add(egui::Slider::new(&mut rs.gpu_budget_mb, 64..=4096).logarithmic(true).text("GPU MB")).on_hover_text("Memory for loaded models. Models in view may use up to twice this; after that the rest stay boxes. Raise it on maps with very large models.");
             ui.add(egui::Slider::new(&mut rs.max_loads, 1..=8).text("parallel loads"));
             ui.separator();
             self.properties(ui);

@@ -305,7 +305,7 @@ impl ModelCache {
 }
 
 /// Byte budget with least-recently-used eviction. `touch` marks use in the current frame; `evict` never returns keys
-/// touched in `frame`.
+/// touched in `frame` or later.
 #[derive(Default)]
 pub struct Lru {
     pub budget: usize,
@@ -337,7 +337,11 @@ impl Lru {
         self.entries.clear();
         self.used = 0;
     }
-    /// Keys to drop (oldest first) until `used <= budget`, skipping entries used in `frame`.
+    /// The models in view may exceed the budget up to twice its size; from there on nothing more is loaded.
+    pub fn full(&self) -> bool {
+        self.used >= self.budget.saturating_mul(2)
+    }
+    /// Keys to drop (oldest first) until `used <= budget`, skipping entries used in `frame` or later.
     pub fn evict(&mut self, frame: u64) -> Vec<String> {
         if self.used <= self.budget {
             return Vec::new();
@@ -387,6 +391,17 @@ mod tests {
         assert!(l.evict(5).is_empty(), "entries of the current frame stay even when over budget");
         l.touch("c", 7);
         assert_eq!(l.evict(8), vec!["d".to_string()], "oldest first, stops once under budget");
+    }
+
+    #[test]
+    fn lru_full_only_at_twice_the_budget() {
+        let mut l = Lru::new(100);
+        l.insert("a", 150, 1);
+        assert!(!l.full());
+        l.insert("b", 50, 1);
+        assert!(l.full());
+        l.remove("b");
+        assert!(!l.full());
     }
 
     #[test]

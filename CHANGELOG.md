@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fix: models in view are no longer dropped and reloaded in a loop (coloured boxes instead of buildings) when a map needs more than the "GPU MB" budget. They may use up to twice the budget; beyond that loading stops and the 3D view says so. Self-test steps 960..967.
+
 ## 0.4.0
 
 - AI map building over MCP (#36-#43): `map_generation_brief` (style-aware brief: layout plan, settings, donor palettes, scatter passes), `map_design_plan` (named, themed regions, checked for overlap, connectivity and walkable routes), `map_examples` (real areas of a theme as rebuildable compositions), `map_place_group` (places objects by relations to an anchor, one undo step), `map_critique` (compares objects and plan regions with the habits of real maps), `map_view` overlays `plan` and `facing`, `map_camera` (points the attached editor's 3D view at a cell).

@@ -345,6 +345,8 @@ pub struct Stats {
     pub unsupported: usize,
     pub gpu_bytes: usize,
     pub evicted_total: usize,
+    /// models in view stay boxes because the GPU budget is used up
+    pub budget_full: bool,
     pub prepare_ms: f32,
     pub frame_ms: f32,
     /// last build of the ground texture array (CPU decode + mips)
@@ -731,8 +733,9 @@ impl Renderer3D {
 
     pub fn stats_text(&self) -> String {
         let s = &self.stats;
+        let full = if s.budget_full { "GPU budget full, some models stay boxes: raise \"GPU MB\" (left panel, 3D models) | " } else { "" };
         format!(
-            "{} inst, {} visible ({} mesh, {} box), {} draws | models {} ready {} loading {} failed {} non-geometry | GPU {:.0} MB | prep {:.1} ms | {} (textures built in {:.0} ms)",
+            "{full}{} inst, {} visible ({} mesh, {} box), {} draws | models {} ready {} loading {} failed {} non-geometry | GPU {:.0} MB | prep {:.1} ms | {} (textures built in {:.0} ms)",
             s.instances, s.visible, s.drawn_mesh, s.drawn_box, s.draw_calls, s.ready, s.loading, s.failed, s.unsupported, s.gpu_bytes as f64 / 1048576.0, s.prepare_ms, self.ground_diag.text(), s.ground_ms
         )
     }
@@ -1091,7 +1094,8 @@ impl Renderer3D {
                 }
             }
         }
-        for k in self.lru.evict(self.frame_no) {
+        // runs before this frame's culling: what the last frame drew counts as in use, or visible models reload forever
+        for k in self.lru.evict(self.frame_no.saturating_sub(1)) {
             self.slots.remove(&k);
             self.stats.evicted_total += 1;
         }
@@ -1214,8 +1218,9 @@ impl Renderer3D {
         }
         want.retain(|w| w.0 < f32::MAX);
         want.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+        st.budget_full = self.lru.full() && !want.is_empty();
         for (_, key, name) in want {
-            if !self.cache.request(&key, &name) {
+            if self.lru.full() || !self.cache.request(&key, &name) {
                 break;
             }
             self.slots.insert(key, Slot::Loading);

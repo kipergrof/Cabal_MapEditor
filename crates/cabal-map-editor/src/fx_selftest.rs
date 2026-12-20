@@ -456,7 +456,7 @@ impl App {
                     self.st().step = 530;
                 }
             }
-            599 => self.st().step = 21,
+            599 => self.st().step = 960,
             _ => {}
         }
     }
