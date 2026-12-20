@@ -155,6 +155,7 @@ impl Mcl {
             ambience_map: vec![0; A_DIM * A_DIM],
             ambience_sets: Vec::new(),
             water,
+            trailing: Vec::new(),
             sections: Vec::new(),
             loaded_digest: None,
         };

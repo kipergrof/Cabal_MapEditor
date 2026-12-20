@@ -23,7 +23,7 @@ All values little-endian. String = u16 length + CP949 bytes (no NUL). Bool = u32
 | 13 | sound map | u8[256*256] |
 | 14 | ambience map | u8[256*256] |
 | 15 | ambience sets | i32 n; n x { i32 m; m x { string file, f32 ratio } } |
-| 16 | water | u32 operation, u32 colour, f32 bump scale, f32 speed (16 B). End of file, no trailing bytes |
+| 16 | water | u32 operation, u32 colour, f32 bump scale, f32 speed (16 B). Normally the end of the file; a tail of up to 16 bytes (reported: 1 byte, origin unknown) is kept and written back |
 
 Mesh = u32 exists; if non-zero: i32 faces, i32 verts, verts[] (PCT 24 B = xyz, u32 diffuse, uv; PT 20 B = xyz, uv), u16 idx[3*faces], u32 faceAttr[faces], i32 texCount, i32 texIdx[texCount].
 - Vertex positions are world-absolute in the file.

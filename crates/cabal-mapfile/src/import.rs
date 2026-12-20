@@ -302,6 +302,7 @@ pub fn map_to_mcl(map: &MapFile, opts: &ImportOptions) -> Result<Imported> {
         ambience_map: fwd.amb_map.clone(),
         ambience_sets: fwd.amb_sets.clone(),
         water: (map.water_operation, map.water_color, map.water_bump, map.water_speed),
+        trailing: Vec::new(),
         sections: Vec::new(),
         loaded_digest: None,
     };

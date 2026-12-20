@@ -14,6 +14,8 @@ pub const CELL: f32 = 100.0;
 pub const LIGHT_SIZE: usize = 104; // sizeof(D3DLIGHT9)
 pub const VERT_PCT: usize = 24; // xyz, diffuse, uv
 pub const VERT_PT: usize = 20; // xyz, uv
+/// Longest tail accepted after the water block; more means the file was misread.
+pub const MAX_TRAILING: usize = 16;
 pub const ATTR_BLOCKED: u32 = 0x01; // CELL_MOVEDSABLE
 
 #[derive(Clone, Debug, PartialEq)]
@@ -166,6 +168,8 @@ pub struct Mcl {
     pub ambience_map: Vec<u8>,
     pub ambience_sets: Vec<Vec<(Vec<u8>, f32)>>,
     pub water: (u32, u32, f32, f32),
+    /// Bytes after the water block (reported by a user, origin unknown); kept verbatim, the 2011 client never reads them.
+    pub trailing: Vec<u8>,
     pub sections: Vec<Section>,
     /// MD5 of the loaded file; unchanged re-serialization keeps the header md5 field as is.
     pub loaded_digest: Option<[u8; 16]>,
@@ -408,8 +412,13 @@ impl Mcl {
         let s = r.p;
         let water = (r.u32()?, r.u32()?, r.f32()?, r.f32()?);
         mark("water", s, r.p, None);
-        if r.p != b.len() {
-            return Err(Error::new(format!("{} trailing bytes after water block", b.len() - r.p)));
+        let s = r.p;
+        let trailing = b[s..].to_vec();
+        if trailing.len() > MAX_TRAILING {
+            return Err(Error::new(format!("{} trailing bytes after water block", trailing.len())));
+        }
+        if !trailing.is_empty() {
+            mark("trailing", s, b.len(), None);
         }
         Ok(Mcl {
             header,
@@ -432,6 +441,7 @@ impl Mcl {
             ambience_map,
             ambience_sets,
             water,
+            trailing,
             sections,
             loaded_digest: Some(md5::compute(b).0),
         })
@@ -536,6 +546,7 @@ impl Mcl {
         o.extend(self.water.1.to_le_bytes());
         o.extend(self.water.2.to_le_bytes());
         o.extend(self.water.3.to_le_bytes());
+        o.extend(&self.trailing);
         o
     }
 

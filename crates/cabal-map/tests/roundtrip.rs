@@ -9,6 +9,20 @@ fn synthetic_map_roundtrips_byte_exact() {
 }
 
 #[test]
+fn short_tail_after_water_is_kept_long_tail_is_an_error() {
+    let mut raw = cabal_map::testdata::tiny_mcl_bytes();
+    raw.push(0xA5);
+    let mut m = Mcl::parse(&raw).unwrap();
+    assert_eq!(m.trailing, [0xA5]);
+    assert!(m.to_bytes("world_01.mcl") == raw);
+    m.attr[0] ^= 1;
+    let edited = m.to_bytes("world_01.mcl");
+    assert_eq!((edited.len(), edited.last()), (raw.len(), Some(&0xA5)));
+    raw.extend([0; cabal_map::mcl::MAX_TRAILING]);
+    assert!(Mcl::parse(&raw).is_err());
+}
+
+#[test]
 fn all_maps_roundtrip_byte_exact() {
     let Some(dir) = common::map_dir() else {
         cabal_map::testdata::skipped("round-trip of all maps");

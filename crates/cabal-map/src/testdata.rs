@@ -134,6 +134,7 @@ pub fn tiny_mcl() -> Mcl {
         ambience_map: vec![0; A_DIM * A_DIM],
         ambience_sets: Vec::new(),
         water: (0, 0, 0.0, 0.0),
+        trailing: Vec::new(),
         sections: Vec::new(),
         loaded_digest: None,
     };
