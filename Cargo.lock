@@ -189,7 +189,7 @@ checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 
 [[package]]
 name = "cabal-ebm"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "cabal-map",
  "encoding_rs",
@@ -198,7 +198,7 @@ dependencies = [
 
 [[package]]
 name = "cabal-map"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "encoding_rs",
  "md5",
@@ -207,7 +207,7 @@ dependencies = [
 
 [[package]]
 name = "cabal-map-bake"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "cabal-ebm",
  "cabal-map",
@@ -217,7 +217,7 @@ dependencies = [
 
 [[package]]
 name = "cabal-map-cli"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "cabal-map",
  "cabal-map-bake",
@@ -232,7 +232,7 @@ dependencies = [
 
 [[package]]
 name = "cabal-map-editor"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "bytemuck",
  "cabal-ebm",
@@ -250,7 +250,7 @@ dependencies = [
 
 [[package]]
 name = "cabal-map-tools"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "base64",
  "cabal-ebm",
@@ -272,7 +272,7 @@ dependencies = [
 
 [[package]]
 name = "cabal-mapfile"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "cabal-map",
  "image",
@@ -280,7 +280,7 @@ dependencies = [
 
 [[package]]
 name = "cabal-minimap"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "cabal-ebm",
  "cabal-map",
@@ -289,7 +289,7 @@ dependencies = [
 
 [[package]]
 name = "cabal-patterns"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "cabal-map",
  "cabal-server-data",
@@ -302,7 +302,7 @@ dependencies = [
 
 [[package]]
 name = "cabal-server-data"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "cabal-map",
  "encoding_rs",
@@ -310,7 +310,7 @@ dependencies = [
 
 [[package]]
 name = "cabal-style"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "cabal-ebm",
  "cabal-map",
@@ -321,7 +321,7 @@ dependencies = [
 
 [[package]]
 name = "cabal-terraingen"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "cabal-map",
  "cabal-map-bake",
