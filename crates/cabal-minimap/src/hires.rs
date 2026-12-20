@@ -165,6 +165,7 @@ pub struct Tone {
 }
 
 /// Quantiles that are matched (percent). Endpoints 0 -> 0 and 255 -> 255 are added, so highlights never clip.
+pub const TONE_FLOOR_PCT: f32 = 0.5;
 pub const TONE_KNOTS: [f32; 7] = [1.0, 5.0, 25.0, 50.0, 75.0, 95.0, 99.0];
 
 fn percentile(sorted: &[u8], p: f32) -> f32 {
@@ -192,7 +193,8 @@ impl Tone {
             let (mut a, mut b): (Vec<u8>, Vec<u8>) = (src.iter().map(|p| p[c]).collect(), reference.iter().map(|p| p[c]).collect());
             a.sort_unstable();
             b.sort_unstable();
-            let mut pts: Vec<(f32, f32)> = vec![(0.0, 0.0)];
+            // black maps to the reference's darkest tone: baked pitch-black shadows (canyon floors) are painted rock on the game map
+            let mut pts: Vec<(f32, f32)> = vec![(0.0, percentile(&b, TONE_FLOOR_PCT))];
             for k in TONE_KNOTS {
                 let (x, y) = (percentile(&a, k), percentile(&b, k));
                 if x > pts.last().unwrap().0 {
@@ -214,7 +216,7 @@ impl Tone {
                 let (lo, hi) = (i.saturating_sub(6), (i + 6).min(255));
                 let m = raw[lo..=hi].iter().sum::<f32>() / (hi - lo + 1) as f32;
                 // pin the ends, keep non-decreasing
-                let v = if i == 0 { 0.0 } else if i == 255 { raw[255].min(255.0) } else { m.max(prev) };
+                let v = if i == 0 { raw[0] } else if i == 255 { raw[255].min(255.0) } else { m.max(prev) };
                 prev = v;
                 *out = v.round().clamp(0.0, 255.0) as u8;
             }
@@ -257,7 +259,7 @@ mod tests {
         let t = Tone::fit(&src, &rf);
         for c in 0..3 {
             assert!(t.lut[c].windows(2).all(|w| w[0] <= w[1]));
-            assert_eq!(t.lut[c][0], 0);
+            assert_eq!(t.lut[c][0], 60); // reference floor, not black
             assert_eq!(t.lut[c][255], 255);
         }
         // median of the source (50) maps near the median of the reference (157)
